@@ -1,4 +1,4 @@
-/* Shared styles for the company apps that use lib.js (org, tasks, home, admin). Served at /apps/lib.css.
+/* Shared styles for the company apps that use lib.js (org, tasks, home, admin, dashboard). Served at /apps/lib.css.
    Same tokens and classes the older self-contained pages carry inline, so every page looks alike. */
 :root {
   color-scheme: light dark;

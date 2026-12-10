@@ -211,9 +211,9 @@ class Permissions(unittest.TestCase):
             S = build(doc)
             t, l, m = (S.permissions(S.people["P:" + n]) for n in (top, lead, member))
             self.assertEqual((t["visibility_scope"], t["assign_scope"], t["can_assign"]), ("all", "any", True))
-            self.assertEqual((l["visibility_scope"], l["assign_scope"], l["can_assign"], l["can_fix_shifts"]), ("below", "own", True, True))
-            self.assertEqual((m["visibility_scope"], m["can_assign"], m["can_reassign"], m["can_fix_shifts"]), ("self", False, False, False))
-            self.assertTrue(m["can_create_tickets"])
+            self.assertEqual((l["visibility_scope"], l["assign_scope"], l["can_assign"], l["can_reassign"]), ("below", "own", True, True))
+            self.assertEqual((m["visibility_scope"], m["can_assign"], m["can_reassign"], m["can_edit_chart"]), ("self", False, False, False))
+            self.assertTrue(all(p["can_create_tickets"] and p["can_create_projects"] for p in (t, l, m)))   # Plane's default for a member
             self.assertFalse(any(p["can_edit_chart"] for p in (t, l, m)))          # never automatic
 
     def test_level_setting_then_role_override(self):

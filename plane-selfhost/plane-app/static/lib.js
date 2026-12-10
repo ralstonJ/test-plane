@@ -1,9 +1,9 @@
-/* Shared helpers for the company apps that talk to org-api (org, tasks, home, admin).
+/* Shared helpers for the company apps that talk to org-api (org, tasks, home, admin, dashboard).
    Served at /apps/lib.js; a page includes it with <script src="/apps/lib.js"></script> and
    <link rel="stylesheet" href="/apps/lib.css">, then calls App.boot().
 
-   The older pages (clock, blank, leave, approvals, okrs) are self-contained and carry their own
-   copy of the boot code; this file is the same logic in one place for the newer ones. */
+   The older page (blank, attendance analytics) is self-contained and carries its own copy of the
+   boot code; this file is the same logic in one place for the newer ones. */
 const App = (() => {
   const $ = (id) => document.getElementById(id);
   const PARAMS = new URLSearchParams(location.search);
@@ -103,8 +103,7 @@ const App = (() => {
     return state;
   }
 
-  const NAV = [['tasks', 'Tasks', '/tasks'], ['org', 'Org chart', '/org'], ['clock', 'Clock in / out', '/clock'],
-               ['blank', 'Attendance', '/blank'], ['leave', 'Leave', '/leave'], ['approvals', 'Approvals', '/approvals'], ['okrs', 'OKRs', '/okrs']];
+  const NAV = [['tasks', 'Tasks', '/tasks'], ['dashboard', 'Dashboard', '/dashboard'], ['org', 'Org chart', '/org'], ['blank', 'Attendance', '/blank']];
   /** The same header links on every page that uses this file; <nav id="nav" data-here="org"></nav>. */
   function renderNav() {
     const nav = $('nav'); if (!nav) return;

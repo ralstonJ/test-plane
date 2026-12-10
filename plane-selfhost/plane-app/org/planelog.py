@@ -22,6 +22,13 @@ refuses, or one that changes nothing, writes nothing. Plane's status and body go
   POST                /org/api/plane/project/members?project=      was /api/workspaces/<slug>/projects/<id>/members/
   PATCH, DELETE       /org/api/plane/project/members/one?project=&member=<id>   was …/members/<id>/
   POST                /org/api/plane/project/members/leave?project=             was …/members/leave/
+  POST                /org/api/plane/projects                      was /api/workspaces/<slug>/projects/      (not logged;
+  POST                /org/api/plane/projects/api                  was /api/v1/workspaces/<slug>/projects/    the org chart's
+                                                                   "Create projects" is checked first: see the end of this file)
+
+The workspace's own requests are the instance admin's alone (wssettings.py): the workspace, its
+invitations, and the asset request when the asset is the workspace logo are refused for anybody else
+before Plane is called. A project's settings stay as Plane has them.
 
 All take ?workspace=<slug>. The requests other modules already stand in front of are logged from
 there with workspace(): a member's role, removal and leaving (members.py), sending an invitation
@@ -29,13 +36,15 @@ again and accepting or declining one (invitations.py), creating a workspace (wor
 
 The difference is taken between two reads, so a change somebody else makes to the same workspace
 or project in the moment between them is written under this caller's name. Not logged: deleting
-the workspace (its audit rows go with it), creating a project, and what org-api itself changes in
-Plane (those have their own audit rows).
+the workspace (its audit rows go with it), creating a project (which only passes through here, to be
+refused for a role that may not create projects), and what org-api itself changes in Plane (those have
+their own audit rows).
 """
 
 from urllib.parse import quote
 
 import audit
+import core
 import plane
 from core import ApiError, as_uuid, person_name, route
 
@@ -266,22 +275,44 @@ def body_of(ctx, method):
     return None if method == "DELETE" else ctx.body
 
 
-def workspace_request(method, path):
-    """A route that hands `method` on to path(ctx) under /api/workspaces/<slug>/ and logs the workspace's changes."""
+def workspace_request(method, path, guard=None):
+    """A route that hands `method` on to path(ctx) under /api/workspaces/<slug>/ and logs the workspace's changes.
+    guard(ctx), when given, runs first and refuses what the caller may not do (wssettings.py)."""
     def handler(ctx):
+        if guard:
+            guard(ctx)
         target = path(ctx)
         return workspace(ctx, ctx.ws_id, lambda: hand_on(ctx, method, target, body_of(ctx, method)))
     return handler
 
 
+def only_instance_admin(what):
+    """A guard: the workspace settings are the instance admin's alone (wssettings.py)."""
+    return lambda ctx: ctx.require_instance_admin(what)
+
+
+def logo_guard(ctx):
+    """The asset request saves every picture of the workspace (a work item's image, a project's cover, ...);
+    only the workspace logo is a workspace setting, so only an asset of that type is the instance admin's."""
+    asset = as_uuid(ctx.query.get("asset"), "asset", required=True)
+    row = ctx.conn.execute("SELECT entity_type FROM file_assets WHERE id = %s AND workspace_id = %s", (asset, ctx.ws_id)).fetchone()
+    if row and row["entity_type"] == "WORKSPACE_LOGO":
+        ctx.require_instance_admin("change the workspace logo")
+
+
 for _method in ("PATCH", "PUT"):
-    route(_method, "/plane/workspace", write=True)(workspace_request(_method, lambda ctx: workspace_path(ctx)))
-route("POST", "/plane/invitations", write=True)(workspace_request("POST", lambda ctx: workspace_path(ctx, "invitations/")))
-for _method in ("PATCH", "DELETE"):
+    route(_method, "/plane/workspace", write=True)(workspace_request(
+        _method, lambda ctx: workspace_path(ctx), only_instance_admin("change the workspace settings")))
+route("POST", "/plane/invitations", write=True)(workspace_request(
+    "POST", lambda ctx: workspace_path(ctx, "invitations/"), only_instance_admin("invite people to the workspace")))
+for _method, _what in (("PATCH", "change an invitation"), ("DELETE", "withdraw an invitation")):
     route(_method, "/plane/invitations/one", write=True)(workspace_request(
-        _method, lambda ctx: workspace_path(ctx, f"invitations/{as_uuid(ctx.query.get('invitation'), 'invitation', required=True)}/")))
+        _method, lambda ctx: workspace_path(ctx, f"invitations/{as_uuid(ctx.query.get('invitation'), 'invitation', required=True)}/"),
+        only_instance_admin(_what)))
+for _method in ("PATCH", "DELETE"):
     route(_method, "/plane/workspace/asset", write=True)(workspace_request(
-        _method, lambda ctx: f"/api/assets/v2/workspaces/{quote(ctx.ws['slug'], safe='')}/{as_uuid(ctx.query.get('asset'), 'asset', required=True)}/"))
+        _method, lambda ctx: f"/api/assets/v2/workspaces/{quote(ctx.ws['slug'], safe='')}/{as_uuid(ctx.query.get('asset'), 'asset', required=True)}/",
+        logo_guard))
 
 
 # --------------------------------------------------------------------------- a project
@@ -412,3 +443,44 @@ route("POST", "/plane/project/members/leave", write=True)(project_request("POST"
 for _method in ("PATCH", "DELETE"):
     route(_method, "/plane/project/members/one", write=True)(project_request(
         _method, lambda ctx: f"members/{as_uuid(ctx.query.get('member'), 'member', required=True)}/"))
+
+
+# --------------------------------------------------------------------------- creating a project
+# The org chart's "Create projects" (can_create_projects) set to No for a role, or for its level, means its
+# holders create no project: Plane's two ways of creating one come here first and are refused before Plane is
+# called (orgchart.refusal; a workspace admin, and a login not in the chart today, always may). Anything else
+# goes on to Plane as it came. static/apps.js hides Plane's "Add project" buttons from such a person.
+
+PROJECT_REFUSED = "ROLE_MAY_NOT_CREATE_PROJECT"
+
+
+def refuse_if_role_may_not_create_project(conn, workspace_id, user_id, is_admin):
+    import orgchart                                     # here: orgchart is large and imports much
+    import templates
+    key, what = orgchart.CREATE_KINDS["projects"]
+    reason = orgchart.refusal(conn, workspace_id, templates.workspace_today(conn, workspace_id), user_id, is_admin, key, what)
+    if reason:
+        raise ApiError(403, "Project not created: y" + reason[1:], error_code=PROJECT_REFUSED)
+
+
+@route("POST", "/plane/projects", write=True)
+def create_project(ctx):
+    """The web app's "Create project" (was POST /api/workspaces/<slug>/projects/). Not logged."""
+    refuse_if_role_may_not_create_project(ctx.conn, ctx.ws_id, ctx.user_id, ctx.is_admin)
+    return hand_on(ctx, "POST", workspace_path(ctx, "projects/"), ctx.body)
+
+
+@route("POST", "/plane/projects/api", write=True, auth=False)
+def create_project_api(ctx):
+    """The public API's (was POST /api/v1/workspaces/<slug>/projects/, with X-Api-Key): only a key Plane would take
+    for this workspace, of a member of it, is held to the rule; anything else goes on to Plane, which answers it."""
+    slug = ctx.query.get("workspace") or ""
+    key = ctx.headers.get("X-Api-Key") or ""
+    ws = core.workspace_by_slug(ctx.conn, slug) if slug else None
+    if ws and key:
+        user_id = core.api_key_user(ctx.conn, key, ws["id"])
+        member = core.membership(ctx.conn, ws["id"], user_id) if user_id else None
+        if member:
+            refuse_if_role_may_not_create_project(ctx.conn, ws["id"], user_id, member["role"] == core.ADMIN_ROLE)
+    headers = {"X-Api-Key": key} if key else {}
+    return plane.forward(ctx.host, "POST", f"/api/v1/workspaces/{quote(slug, safe='')}/projects/", ctx.body, headers)

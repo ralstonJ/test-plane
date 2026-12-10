@@ -38,10 +38,18 @@
 		file_server
 	}
 
+	# Images of the custom pages: static/img/ (for now the org chart's static picture, org-chart.svg)
+	handle_path /apps/img/* {
+		root * /srv/static/img
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	# Org chart page: static/org.html
 	@org path /org /org/ /org.html
 	handle @org {
 		root * /srv/static
+		header Cache-Control "no-cache"
 		rewrite * /org.html
 		file_server
 	}
@@ -50,7 +58,17 @@
 	@tasks path /tasks /tasks/ /tasks.html
 	handle @tasks {
 		root * /srv/static
+		header Cache-Control "no-cache"
 		rewrite * /tasks.html
+		file_server
+	}
+
+	# Dashboard page: static/dashboard.html (work items across the projects you are a member of; reads Plane's API only)
+	@dashboard path /dashboard /dashboard/ /dashboard.html
+	handle @dashboard {
+		root * /srv/static
+		header Cache-Control "no-cache"
+		rewrite * /dashboard.html
 		file_server
 	}
 
@@ -58,56 +76,35 @@
 	@adminpage path /admin /admin/ /admin.html
 	handle @adminpage {
 		root * /srv/static
+		header Cache-Control "no-cache"
 		rewrite * /admin.html
 		file_server
 	}
 
-	# Home page: static/home.html (my work, my clock, inbox, team and HR panels; one read of org-api's /home).
+	# Home page: static/home.html (my work, inbox, team and HR panels; one read of org-api's /home).
 	# apps.js also shows it over Plane's own workspace home (/<workspace-slug>/).
 	@homepage path /home /home/ /home.html
 	handle @homepage {
 		root * /srv/static
+		header Cache-Control "no-cache"
 		rewrite * /home.html
 		file_server
 	}
 
-	# Clock in/out page: static/clock.html (shifts are read and written through org-api's /clock endpoints;
-	# a shift is a work item in the Attendance project, ATT)
-	@clockpage path /clock /clock/ /clock.html
-	handle @clockpage {
+	# Work item templates page: static/worktemplates.html (opened by apps.js under "Templates" in Plane's
+	# project settings; reads and writes through org-api's /templates endpoints)
+	@worktemplates path /templates /templates/ /worktemplates.html
+	handle @worktemplates {
 		root * /srv/static
-		rewrite * /clock.html
+		header Cache-Control "no-cache"
+		rewrite * /worktemplates.html
 		file_server
 	}
-
-	# Approvals page: static/approvals.html (org chart + approval requests, all stored in Plane)
-	@approvals path /approvals /approvals/ /approvals.html
-	handle @approvals {
-		root * /srv/static
-		rewrite * /approvals.html
-		file_server
-	}
-
-	# Leave & absence page: static/leave.html (requests, approvals and who-is-out, all stored in Plane)
-	@leave path /leave /leave/ /leave.html
-	handle @leave {
-		root * /srv/static
-		rewrite * /leave.html
-		file_server
-	}
-
-	# OKRs page: static/okrs.html (objectives, key results, periods and check-ins, all stored in Plane)
-	@okrs path /okrs /okrs/ /okrs.html
-	handle @okrs {
-		root * /srv/static
-		rewrite * /okrs.html
-		file_server
-	}
-
-	# Analytics page: static/blank.html
+	# Attendance analytics page: static/blank.html (surveyors' hours from their Surveyor (SRV) jobs)
 	@blank path /blank /blank/ /blank.html
 	handle @blank {
 		root * /srv/static
+		header Cache-Control "no-cache"
 		rewrite * /blank.html
 		file_server
 	}
@@ -116,6 +113,7 @@
 	@docs path /docs /docs/ /docs.html
 	handle @docs {
 		root * /srv/static
+		header Cache-Control "no-cache"
 		rewrite * /docs.html
 		file_server
 	}
@@ -126,7 +124,8 @@
 
 	# The instance admin's place in a workspace: Plane's three requests that change a member's role,
 	# remove a member and leave the workspace go to org-api first, which refuses them for an instance
-	# admin and otherwise hands the request on to Plane (org/members.py). Reading a member (GET on the
+	# admin and otherwise hands the request on to Plane (org/members.py). Changing a role and removing
+	# a member are also refused for anybody but the instance admin (org/wssettings.py). Reading a member (GET on the
 	# same path) stays Plane's.
 	@memberrole {
 		method PATCH
@@ -175,7 +174,9 @@
 
 	# Plane's settings pages, logged (org/planelog.py): what is changed under workspace settings
 	# (General, Members) and project settings (General, Members) goes to org-api first, which hands
-	# the request on to Plane as it came and writes what it changed to the audit log. Reading (GET on
+	# the request on to Plane as it came and writes what it changed to the audit log. The workspace's
+	# own requests (and the asset request for the workspace logo) are refused for anybody but the
+	# instance admin first (org/wssettings.py). Reading (GET on
 	# the same paths) stays Plane's. The member requests above and the two ways of accepting an
 	# invitation are logged by their own modules. There is no fallback to Plane here: a change that
 	# cannot be logged is not made.
@@ -249,6 +250,120 @@
 	}
 	handle @projectmemberone {
 		rewrite * /org/api/plane/project/members/one?workspace={re.projectmemberone.1}&project={re.projectmemberone.2}&member={re.projectmemberone.3}
+		reverse_proxy org-api:8080
+	}
+	# Creating a project (org/planelog.py, the end): refused for a role whose "Create projects" is No on the
+	# org chart, otherwise handed on to Plane as it came. @projectcreate is the web app's ("Add project"),
+	# @apiprojectcreate the public API's (X-Api-Key). No handle_errors fallback: without org-api the rule
+	# would not hold, so no project is created until it answers again.
+	@projectcreate {
+		method POST
+		path_regexp projectcreate ^/api/workspaces/([^/]+)/projects/?$
+	}
+	handle @projectcreate {
+		rewrite * /org/api/plane/projects?workspace={re.projectcreate.1}
+		reverse_proxy org-api:8080
+	}
+	@apiprojectcreate {
+		method POST
+		path_regexp apiprojectcreate ^/api/v1/workspaces/([^/]+)/projects/?$
+	}
+	handle @apiprojectcreate {
+		rewrite * /org/api/plane/projects/api?workspace={re.apiprojectcreate.1}
+		reverse_proxy org-api:8080
+	}
+
+	# Workspace settings are the instance admin's alone (org/wssettings.py). The changes the workspace
+	# settings pages make go to org-api first, which refuses them for anybody else ("Only the instance
+	# admin can …") and otherwise hands the request on to Plane as it came. The workspace itself, its
+	# invitations, a member's role and removal are above (logged); these are the rest: deleting the
+	# workspace, starting an export, webhooks, and the public API's invitations (X-Api-Key). Reading
+	# (GET) stays Plane's. No handle_errors fallback on purpose: without org-api the rule would not hold.
+	@workspacedelete {
+		method DELETE
+		path_regexp workspacedelete ^/api/workspaces/([^/]+)/?$
+	}
+	handle @workspacedelete {
+		rewrite * /org/api/workspace-settings/workspace?workspace={re.workspacedelete.1}
+		reverse_proxy org-api:8080
+	}
+	@workspaceexport {
+		method POST
+		path_regexp workspaceexport ^/api/workspaces/([^/]+)/export-issues/?$
+	}
+	handle @workspaceexport {
+		rewrite * /org/api/workspace-settings/export?workspace={re.workspaceexport.1}
+		reverse_proxy org-api:8080
+	}
+	@webhooks {
+		method POST PATCH DELETE
+		path_regexp webhooks ^/api/workspaces/([^/]+)/webhooks(?:/([0-9a-fA-F-]{36})(?:/(regenerate))?)?/?$
+	}
+	handle @webhooks {
+		rewrite * /org/api/workspace-settings/webhooks?workspace={re.webhooks.1}&webhook={re.webhooks.2}&regenerate={re.webhooks.3}
+		reverse_proxy org-api:8080
+	}
+	@apiinvitations {
+		method POST PATCH PUT DELETE
+		path_regexp apiinvitations ^/api/v1/workspaces/([^/]+)/invitations(?:/([0-9a-fA-F-]{36}))?/?$
+	}
+	handle @apiinvitations {
+		rewrite * /org/api/workspace-settings/api-invitations?workspace={re.apiinvitations.1}&invitation={re.apiinvitations.2}
+		reverse_proxy org-api:8080
+	}
+
+	# Work item templates (org/templates.py): a new work item must carry the required fields of its
+	# template. Plane's three requests that create a work item go to org-api first, which refuses one that
+	# misses a required field ("Workshop name: …" in the description) and otherwise hands the request on to
+	# Plane as it came. @workitemcreate is the web app's (the create form, quick add, a copy);
+	# @drafttoissue turns a draft into a work item; @apiworkitemcreate is the public API (X-Api-Key). No
+	# handle_errors fallback on purpose: without org-api the rule would not hold, so no work item is
+	# created until it answers again.
+	@workitemcreate {
+		method POST
+		path_regexp workitemcreate ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/issues/?$
+	}
+	handle @workitemcreate {
+		rewrite * /org/api/templates/check/create?workspace={re.workitemcreate.1}&project={re.workitemcreate.2}
+		reverse_proxy org-api:8080
+	}
+	@drafttoissue {
+		method POST
+		path_regexp drafttoissue ^/api/workspaces/([^/]+)/draft-to-issue/([0-9a-fA-F-]{36})/?$
+	}
+	handle @drafttoissue {
+		rewrite * /org/api/templates/check/draft?workspace={re.drafttoissue.1}&draft={re.drafttoissue.2}
+		reverse_proxy org-api:8080
+	}
+	@apiworkitemcreate {
+		method POST
+		path_regexp apiworkitemcreate ^/api/v1/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/(issues|work-items)/?$
+	}
+	handle @apiworkitemcreate {
+		rewrite * /org/api/templates/check/api?workspace={re.apiworkitemcreate.1}&project={re.apiworkitemcreate.2}&kind={re.apiworkitemcreate.3}
+		reverse_proxy org-api:8080
+	}
+
+	# Surveyor project (org/surveyor.py): a work item of the SRV project has no priority. The create
+	# requests above are checked for it too; these are Plane's two requests that change a work item.
+	# org-api refuses one that gives an SRV work item a priority other than None and hands every other
+	# change on to Plane as it came. @workitemupdate is the web app's (the priority menu, a board grouped
+	# by priority, the work item's page); @apiworkitemupdate is the public API (X-Api-Key). No
+	# handle_errors fallback, as for the create requests: without org-api no work item is changed.
+	@workitemupdate {
+		method PATCH PUT
+		path_regexp workitemupdate ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/issues/([0-9a-fA-F-]{36})/?$
+	}
+	handle @workitemupdate {
+		rewrite * /org/api/surveyor/check/update?workspace={re.workitemupdate.1}&project={re.workitemupdate.2}&item={re.workitemupdate.3}
+		reverse_proxy org-api:8080
+	}
+	@apiworkitemupdate {
+		method PATCH
+		path_regexp apiworkitemupdate ^/api/v1/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/(issues|work-items)/([0-9a-fA-F-]{36})/?$
+	}
+	handle @apiworkitemupdate {
+		rewrite * /org/api/surveyor/check/api?workspace={re.apiworkitemupdate.1}&project={re.apiworkitemupdate.2}&kind={re.apiworkitemupdate.3}&item={re.apiworkitemupdate.4}
 		reverse_proxy org-api:8080
 	}
 
@@ -357,4 +472,27 @@
 
 {$SITE_ADDRESS} {
 	import plane_proxy
+}
+
+# Custom: the Notion webhook's own port (org/notionhook.py). The tunnel of org/notion-webhook.sh
+# (cloudflared) points the internet here, so this port serves the one path Notion calls and nothing
+# else of Plane: POST /notion/webhook goes to org-api as /org/api/notion/webhook, anything else is 404.
+# docker-compose.yaml publishes it on 127.0.0.1 only.
+:8090 {
+	@notion_hook {
+		method POST
+		path /notion/webhook
+	}
+	handle @notion_hook {
+		request_body {
+			max_size 1MB
+		}
+		rewrite * /org/api/notion/webhook
+		reverse_proxy org-api:8080 {
+			request_buffers 1MB
+		}
+	}
+	handle {
+		respond "Not found" 404
+	}
 }

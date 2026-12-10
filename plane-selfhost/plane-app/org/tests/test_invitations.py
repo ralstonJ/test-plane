@@ -90,9 +90,9 @@ class InvitationExpiry(InvitationCase):
         day = datetime.fromisoformat(result.extra["expired_at"].isoformat()).astimezone(timezone.utc)
         self.assertAlmostEqual(day, datetime.now(timezone.utc) - timedelta(days=33), delta=timedelta(minutes=5))
         self.assertEqual(result.message, f"This invitation expired on {day.day} {day:%B %Y}. Invitations are valid for 7 days; "
-                                         "ask an admin of the workspace to send it again.")
+                                         "ask the instance admin to send it again.")
         self.assertEqual(invitations.expired_message(datetime(2026, 12, 5, 23, 30, tzinfo=timezone(timedelta(hours=2)))),
-                         "This invitation expired on 5 December 2026. Invitations are valid for 7 days; ask an admin of the workspace to send it again.")
+                         "This invitation expired on 5 December 2026. Invitations are valid for 7 days; ask the instance admin to send it again.")
 
     def test_a_visitor_without_a_session_is_handed_on_without_one(self):
         result, forward = self.link("GET", self.fresh, cookie=None)
@@ -137,7 +137,7 @@ class InvitationExpiry(InvitationCase):
         self.assert_expired(result, forward)
         self.assertEqual(result.extra["expired"], [str(self.late)])
         self.assertEqual(result.message, "An invitation you selected expired. Invitations are valid for 7 days; "
-                                         "reload the page and ask an admin of that workspace to send it again.")
+                                         "reload the page and ask the instance admin to send it again.")
         result, forward = self.open_call("POST", "/invitations/mine", body={"invitations": [str(self.old), str(self.late)]})
         self.assert_expired(result, forward)
         self.assertTrue(result.message.startswith("Some invitations you selected expired."))
@@ -216,7 +216,7 @@ class ResendInvitation(InvitationCase):
 
     # ---- sending again ---------------------------------------------------------------------
     def test_withdraws_the_invitation_and_invites_the_same_address_with_the_same_role(self):
-        result, calls = self.resend("admin", {"email": self.address})
+        result, calls = self.resend("root", {"email": self.address})
         base = f"/api/workspaces/{self.ws['slug']}/invitations/"
         self.assertEqual(calls, [("DELETE", f"{base}{self.invited}/", None),
                                  ("POST", base, {"emails": [{"email": self.address, "role": MEMBER}]})])
@@ -228,20 +228,20 @@ class ResendInvitation(InvitationCase):
 
     def test_it_can_be_sent_again_and_again(self):
         first, _ = self.resend("root", {"email": self.address})
-        second, calls = self.resend("admin", {"email": self.address})
+        second, calls = self.resend("root", {"email": self.address})
         self.assertEqual(calls[0][1], f"/api/workspaces/{self.ws['slug']}/invitations/{first['invitation']['id']}/")
         self.assertNotEqual(second["invitation"]["id"], first["invitation"]["id"])
         self.assertEqual(len(self.live()), 1)
 
     def test_the_address_is_found_however_it_is_typed(self):
-        result, calls = self.resend("admin", {"email": f"  NEW.{self.tag}@Example.Invalid "})
+        result, calls = self.resend("root", {"email": f"  NEW.{self.tag}@Example.Invalid "})
         self.assertEqual(calls[0], ("DELETE", f"/api/workspaces/{self.ws['slug']}/invitations/{self.invited}/", None))
         self.assertEqual(result["invitation"]["email"], self.address)
 
     def test_an_address_stored_in_capitals_is_found_as_the_page_shows_it(self):
         shown = f"Mixed.{self.tag}@Example.invalid"         # made through Plane's public API, which keeps the spelling
         mixed = self.invite(shown, GUEST)
-        result, calls = self.resend("admin", {"email": shown})
+        result, calls = self.resend("root", {"email": shown})
         self.assertEqual(calls, [("DELETE", f"/api/workspaces/{self.ws['slug']}/invitations/{mixed}/", None),
                                  ("POST", f"/api/workspaces/{self.ws['slug']}/invitations/", {"emails": [{"email": shown, "role": GUEST}]})])
         self.assertEqual(result["invitation"]["email"], shown.lower())
@@ -250,18 +250,20 @@ class ResendInvitation(InvitationCase):
         old = f"old.{self.tag}@example.invalid"
         self.invite(old, GUEST, days=30)
         self.assertEqual([i["expired"] for i in self.pending("admin") if i["email"] == old], [True])
-        result, _ = self.resend("admin", {"email": old})
+        result, _ = self.resend("root", {"email": old})
         (now,) = [i for i in self.pending("admin") if i["email"] == old]
         self.assertEqual((now["id"], now["expired"]), (result["invitation"]["id"], False))
 
     # ---- refused before Plane is asked -----------------------------------------------------
-    def test_only_a_workspace_admin(self):
-        self.refused("member", {"email": self.address}, 403, "Only a workspace admin can send an invitation again")
+    def test_only_the_instance_admin(self):
+        for who in ("admin", "member"):                    # a workspace admin too: the Members page is the instance admin's
+            self.refused(who, {"email": self.address}, 403, "Only the instance admin can send an invitation again.",
+                         "WORKSPACE_SETTINGS_INSTANCE_ADMIN_ONLY")
 
     def test_the_address_is_required_and_must_be_text(self):
-        self.refused("admin", {}, 400, "email is required")
-        self.refused("admin", {"email": "   "}, 400, "email is required")
-        self.refused("admin", {"email": ["a@b.c"]}, 400, "email must be text")
+        self.refused("root", {}, 400, "email is required")
+        self.refused("root", {"email": "   "}, 400, "email is required")
+        self.refused("root", {"email": ["a@b.c"]}, 400, "email must be text")
 
     def test_there_must_be_a_pending_invitation_in_this_workspace(self):
         other = f"other.{self.tag}@example.invalid"
@@ -269,29 +271,29 @@ class ResendInvitation(InvitationCase):
         gone = f"gone.{self.tag}@example.invalid"
         self.invite(gone, MEMBER, deleted="now()")                       # withdrawn
         for email in (other, gone, f"nobody.{self.tag}@example.invalid"):
-            self.refused("admin", {"email": email}, 404, f"There is no pending invitation for {email} in this workspace", "INVITATION_NOT_FOUND")
+            self.refused("root", {"email": email}, 404, f"There is no pending invitation for {email} in this workspace", "INVITATION_NOT_FOUND")
 
     def test_somebody_who_is_a_member_by_now_is_not_invited_again(self):
         self.conn.execute("UPDATE users SET email = %s WHERE id = %s", (self.address, self.users["member"]))
-        self.refused("admin", {"email": self.address}, 400,
+        self.refused("root", {"email": self.address}, 400,
                      f"{self.address} is already a member of this workspace; remove the invitation instead", "ALREADY_A_MEMBER")
 
     # ---- when Plane does not do its part ---------------------------------------------------
     def test_if_plane_does_not_withdraw_nothing_else_is_asked(self):
-        result, calls = self.resend("admin", {"email": self.address}, fail="DELETE")
+        result, calls = self.resend("root", {"email": self.address}, fail="DELETE")
         self.assertEqual((result.code, result.message), (403, "Plane refused this for your account: no"))
         self.assertEqual([c[0] for c in calls], ["DELETE"])
         self.assertEqual([r["id"] for r in self.live()], [self.invited])
 
     def test_if_plane_withdraws_but_does_not_invite_the_answer_says_so(self):
-        result, calls = self.resend("admin", {"email": self.address}, fail="POST")
+        result, calls = self.resend("root", {"email": self.address}, fail="POST")
         self.assertEqual(result.code, 403)
         self.assertEqual(result.message, f"The earlier invitation to {self.address} was withdrawn, but the new one was not sent "
                                          f"(Plane refused this for your account: no). Invite {self.address} again with Add member.")
         self.assertEqual(result.extra, {"error_code": "INVITATION_WITHDRAWN_NOT_SENT"})
 
     def test_plane_saying_yes_without_making_an_invitation_is_not_believed(self):
-        result, calls = self.resend("admin", {"email": self.address}, forget=True)
+        result, calls = self.resend("root", {"email": self.address}, forget=True)
         self.assertEqual((result.code, result.extra), (502, {"error_code": "INVITATION_WITHDRAWN_NOT_SENT"}))
         self.assertEqual(result.message, f"The earlier invitation to {self.address} was withdrawn, but Plane did not make a new one. "
                                          f"Invite {self.address} again with Add member.")

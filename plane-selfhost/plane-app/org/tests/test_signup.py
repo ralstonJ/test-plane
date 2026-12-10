@@ -72,7 +72,7 @@ class SignUpByInvitation(InvitationCase):
         result, forward = self.check(self.address)
         self.assert_refused(result, "INVITATION_REQUIRED")
         self.assertIn(f"{self.address} has not been invited", result.message)
-        self.assertIn("ask an admin of the workspace to invite this address", result.message)
+        self.assertIn("ask the instance admin to invite this address", result.message)
         forward.assert_called_once_with("plane.test", "POST", "/auth/email-check/", {"email": self.address}, {})
 
     def test_an_invited_address_goes_on_to_sign_up(self):
@@ -89,7 +89,7 @@ class SignUpByInvitation(InvitationCase):
         result, _ = self.check(self.address)
         self.assert_refused(result, "INVITATION_EXPIRED")
         self.assertIn(f"The invitation for {self.address} expired on ", result.message)
-        self.assertIn("ask an admin of the workspace to send it again", result.message)
+        self.assertIn("ask the instance admin to send it again", result.message)
         self.invite(self.address, MEMBER, ws=self.workspace("other"))          # sent again, or invited elsewhere
         self.assertEqual(self.check(self.address)[0], NEW)
 

@@ -10,6 +10,7 @@ transaction per request and dispatches to the handler registered for the path. T
 themselves are in the modules imported below; each module's docstring lists its routes.
 
   GET /org/api/health        liveness, no sign-in needed
+  POST /org/api/notion/webhook   Notion's webhook, no sign-in: signed by Notion (notionhook.py)
   everything else            ?workspace=<slug> (defaults to the caller's first workspace)
 """
 
@@ -25,7 +26,6 @@ from urllib import request as urlrequest
 
 import psycopg
 
-import clock  # noqa: F401  (registers its routes)
 import core
 from core import ApiError, Ctx, connect, dumps
 
@@ -33,15 +33,19 @@ import home  # noqa: F401  (registers its routes)
 import invitations  # noqa: F401  (registers its routes)
 import members  # noqa: F401  (registers its routes)
 import notify  # noqa: F401  (registers its routes)
+import notionhook
 import orgchart  # noqa: F401  (registers its routes)
 import planelog  # noqa: F401  (registers its routes)
 import rules
 import settings  # noqa: F401  (registers its routes)
 import setup  # noqa: F401  (registers its routes)
 import signup  # noqa: F401  (registers its routes)
+import surveyor  # noqa: F401  (registers its routes)
 import tasks  # noqa: F401  (registers its routes)
+import templates  # noqa: F401  (registers its routes)
 import tickets  # noqa: F401  (registers its routes)
 import workspaces  # noqa: F401  (registers its routes)
+import wssettings  # noqa: F401  (registers its routes)
 
 PLANE_API_URL = os.environ.get("PLANE_API_URL", "http://api:8000").rstrip("/")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -256,6 +260,7 @@ def serve():
     else:
         raise SystemExit("could not prepare the database")
     rules.start()
+    notionhook.start()
     httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     log.info("org-api listening on :%d, plane=%s, %d routes", PORT, PLANE_API_URL, len(core.ROUTES))
     httpd.serve_forever()

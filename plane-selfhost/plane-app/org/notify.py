@@ -7,7 +7,7 @@
 
 Plane has its own notifications (assignment, mentions and comments made by people in Plane's
 screens); this inbox covers what the customer's list asks for, including what Plane never tells
-anyone (changes made by the system user, deadlines, shifts, the org chart). Each person chooses
+anyone (changes made by the system user, deadlines, the org chart). Each person chooses
 in-app, email or both; the choice is stored with every notification, but no email is sent yet.
 """
 
@@ -24,9 +24,7 @@ KINDS = {
     "mentioned": ("Mentioned", "Someone mentions you in a comment on a ticket."),
     "done": ("My ticket done", "A ticket you created is Done."),
     "manager_changed": ("My manager changed", "The org chart gives you another manager."),
-    "shift_flagged": ("My shift flagged", "A shift of yours, or of someone you manage, has been open too long."),
     "escalated": ("Escalation", "An overdue ticket is escalated to you as team lead or as the role above."),
-    "clock_reminder": ("Clock reminders", "You are not clocked in by the usual time, or still clocked in late in the day."),
     "queue": ("New in my team's queue", "A ticket without an owner lands in the queue of a team you lead."),
 }
 CHANNELS = ("in_app", "email", "both")
@@ -64,7 +62,8 @@ def inbox(conn, workspace_id, user_id, unread=False, limit=50):
         f"""SELECT n.id, n.kind, n.title, n.body, n.issue_id, n.link, n.channel, n.created_at, n.read_at,
                    CASE WHEN i.id IS NOT NULL THEN 'TSK-' || i.sequence_id END AS task_key
               FROM custom_notification n
-              LEFT JOIN issues i ON i.id = n.issue_id AND n.kind NOT IN ('shift_flagged', 'clock_reminder')
+              LEFT JOIN issues i ON i.id = n.issue_id AND i.project_id IN (
+                  SELECT p.id FROM projects p WHERE p.workspace_id = n.workspace_id AND p.identifier = 'TSK' AND p.deleted_at IS NULL)
              WHERE n.workspace_id = %s AND n.user_id = %s {'AND n.read_at IS NULL' if unread else ''}
              ORDER BY n.created_at DESC LIMIT %s""", (workspace_id, user_id, max(1, min(int(limit), 200)))).fetchall()
     for r in rows:

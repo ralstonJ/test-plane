@@ -2,8 +2,8 @@
 
 The project is `plane-selfhost/`: a stock Plane Community Edition v1.5.0 self-host (`setup.sh`,
 Docker Compose) plus the Northwind Claims company apps layered on top: static pages under
-`plane-app/static/` (home, tasks and tickets, org chart, clock in / out, admin, attendance analytics,
-leave & absence, approvals, OKRs), the `org-api` sidecar (`plane-app/org/`, which owns the company's
+`plane-app/static/` (home, tasks and tickets, dashboard, org chart, admin, attendance analytics of the
+surveyors), the `org-api` sidecar (`plane-app/org/`, which owns the company's
 role map, tasks rules, settings, notifications and the other `custom_*` tables in Plane's database,
 and runs the scheduler thread in `rules.py`), the shared page helper (`plane-app/static/lib.js`,
 `lib.css`), the launcher script (`plane-app/static/apps.js`), the mock-data seed
@@ -54,15 +54,17 @@ Never put secrets in the document: no values from `plane.env`, no password from
   `docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env up -d --no-deps --force-recreate <service>`
   (run from `plane-selfhost/`).
 - Run the seed from `plane-selfhost/` with `python3 -I plane-app/mock/seed.py …`.
-- The custom pages find their projects by identifier (`TSK`, `ATT`, `APR`, `LVE`, `OKR`); keep those.
-  (`DEPT`, the old Departments project, is retired: departments come from the role map in `org-api`.)
+- The custom pages and `org-api` find their projects by identifier (`TSK`, `SRV`); keep those.
+  (`DEPT`, the old Departments project, is retired: departments come from the role map in `org-api`.
+  `ATT`, `APR`, `LVE` and `OKR` are no longer used: clock in / out, leave & absence, approvals and OKRs
+  were removed on 2026-12-10; a workspace that has those projects keeps them as plain Plane projects.)
 - After a change under `org/`, run its tests (from `plane-selfhost/`):
   `docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env exec -T org-api sh -c 'cd /app && python -m unittest discover -s tests'`
   They build a throw-away workspace inside a transaction and roll it back, so they leave no data.
   Add `-e ORG_TEST_STRUCTURES='[…structure documents…]'` after `exec -T` to run the database tests on
   other structures too (the README has the one-liner that passes the three files under `plane-app/mock/`).
 - After a change to org-api or a page's flow, run the live scenarios from `plane-selfhost/` (after the seed):
-  `python3 -I plane-app/mock/scenarios.py [--only chart,tasks,tickets,clock] [--quick] [--keep]`.
+  `python3 -I plane-app/mock/scenarios.py [--only chart,tasks,tickets] [--quick] [--keep]`.
   They sign in as the mock people; never print the mock password. A run leaves audit rows, notifications and
   two workspaces (`scenario-corporate`, `scenario-bands`) behind, as its docstring says.
   Workspaces are created in God mode only (`org/workspaces.py` refuses the web app's `POST /api/workspaces/`);

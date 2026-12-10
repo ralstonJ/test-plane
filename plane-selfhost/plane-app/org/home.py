@@ -1,19 +1,17 @@
 """The home page and the audit log viewer: one read each, put together from the other modules.
 
   GET /org/api/home                 everything the home page shows for the caller: my open tickets by status,
-                                    due today, overdue, tickets I created that wait on others, my clock state,
-                                    pinned filters, unread notifications; for a lead also the team queue and who
-                                    is in; for HR (a role that may edit the chart) also what waits in the chart
-  GET /org/api/audit/log?area=chart|tickets|shifts|settings|workspace|project&q=&from=&to=&before=&limit=
+                                    due today, overdue, tickets I created that wait on others,
+                                    pinned filters, unread notifications; for a lead also the team queue and
+                                    the team's open tasks; for HR (a role that may edit the chart) also what waits in the chart
+  GET /org/api/audit/log?area=chart|tickets|settings|workspace|project&q=&from=&to=&before=&limit=
                                     the audit log for HR and admins: org-api's own audit rows (custom_audit)
-                                    merged with Plane's activity log of the Tasks (TSK) and Attendance (ATT) projects
+                                    merged with Plane's activity log of the Tasks project (TSK)
 """
 
 from datetime import timedelta
 
 import audit
-import avail
-import clock
 import notify
 import orgchart
 import tasks
@@ -48,7 +46,7 @@ def home(ctx):
                "department_id": sc.own_department, "department_name": S.departments[sc.own_department]["name"] if sc.own_department else None,
                "manager_name": manager["full_name"] if manager else None, "is_admin": ctx.is_admin, "can_edit_chart": editor,
                "can_create_tickets": ctx.is_admin or bool(sc.perms["can_create_tickets"])},
-        "tasks": None, "clock": None, "team": None, "hr": None, "filters": [],
+        "tasks": None, "team": None, "hr": None, "filters": [],
         "notifications": {"unread": notify.unread_count(ctx.conn, ctx.ws_id, ctx.user_id),
                           "latest": notify.inbox(ctx.conn, ctx.ws_id, ctx.user_id, limit=8)},
     }
@@ -78,12 +76,7 @@ def home(ctx):
         counts = tickets.filter_counts(ctx, b, sc, pinned)
         out["filters"] = [{**f, "count": counts.get(f["id"])} for f in pinned]
 
-    cb = clock.board(ctx.conn, ctx.ws_id)
-    if cb and cb["started"] and cb["completed"]:
-        state = clock.my_state(ctx, cb)
-        out["clock"] = {k: state[k] for k in ("state", "open", "hours_today", "hours_week", "week_start", "last_in", "last_out", "flag_hours")}
-
-    # a lead also sees the team queue and who is in: every department whose lead the caller is
+    # a lead also sees the team queue and the team's open tasks: every department whose lead the caller is
     led = [d for d in S.departments if me and (S.department_lead(d) or {}).get("id") == me["id"]] if me else []
     if me and not led and sc.own_department and sc.leads(sc.own_department) and not ctx.is_admin:
         led = [sc.own_department]
@@ -92,8 +85,7 @@ def home(ctx):
         for dept_id in led:
             view = orgchart.team_view(ctx, S, me, dept_id)
             members = [{"person_id": m["id"], "user_id": m["user_id"], "name": m["full_name"], "role_name": m["role_name"],
-                        "open_tasks": m["open_tasks"], "on_leave": m["on_leave"], "clock": m["clock"], "clock_flagged": m["clock_flagged"],
-                        "state": "in" if m["clock"] == "in" else ("on_leave" if m["on_leave"] else (m["clock"] or "not_in"))}
+                        "open_tasks": m["open_tasks"]}
                        for m in view["members"]]
             queue = []
             if ready:
@@ -103,7 +95,6 @@ def home(ctx):
             unassigned = [t for t in queue if t["owner_user_id"] is None]
             teams.append({
                 "department_id": dept_id, "department_name": S.departments[dept_id]["name"], "members": members,
-                "who_is_in": {k: sum(1 for m in members if m["state"] == k) for k in ("in", "out", "on_leave", "not_in")},
                 "queue": {"open": len(queue), "unassigned": len(unassigned), "overdue": sum(1 for t in queue if t["overdue"]),
                           "moved": sum(1 for t in queue if t["moved"]), "escalated": sum(1 for t in queue if t["escalation_level"]),
                           "waiting": unassigned[:8], "late": [t for t in queue if t["overdue"]][:8]},
@@ -137,7 +128,7 @@ def home(ctx):
 
 # --------------------------------------------------------------------------- audit log viewer
 
-AREAS = ("chart", "tickets", "shifts", "settings", "workspace", "project")
+AREAS = ("chart", "tickets", "settings", "workspace", "project")
 PLANE_SQL = """
 SELECT a.id, a.created_at, a.actor_id, a.verb, a.field, a.old_value, a.new_value, a.old_identifier, a.new_identifier,
        a.issue_id, i.sequence_id, i.name
@@ -145,15 +136,6 @@ SELECT a.id, a.created_at, a.actor_id, a.verb, a.field, a.old_value, a.new_value
  WHERE a.project_id = %s AND a.deleted_at IS NULL
    AND (a.field IN ('state', 'assignees', 'target_date', 'start_date', 'priority', 'name', 'archived_at') OR a.field IS NULL
         OR a.verb = 'deleted')"""
-
-
-def shift_text(r):
-    """An activity row of the Attendance project in clock words."""
-    if r["field"] is None and r["verb"] == "created":
-        return "clocked in"
-    if r["field"] == "state":
-        return "clocked out" if (r["new_value"] or "").lower() in ("done", "completed", "clocked out") else f"changed the shift's status to {r['new_value']}"
-    return None
 
 
 @route("GET", "/audit/log")
@@ -199,22 +181,18 @@ def audit_log(ctx):
                             "summary": r["summary"], "source": "plane-settings" if r["area"] in ("workspace", "project") else "org-api", "key": None, "entity_id": r["entity_id"],
                             "before": r["before"], "after": r["after"]})
         names = tasks.names_of(ctx.conn, ctx.ws_id)
-        for identifier, of_area in (("TSK", "tickets"), ("ATT", "shifts")):
-            if area and area != of_area:
-                continue
-            project = project_by_identifier(ctx.conn, ctx.ws_id, identifier)
-            if not project:
-                continue
+        project = project_by_identifier(ctx.conn, ctx.ws_id, "TSK") if area in (None, "tickets") else None
+        if project:
             rows = ctx.conn.execute(PLANE_SQL + when("a.created_at") + " ORDER BY a.created_at DESC LIMIT %s",
                                     [project["id"], *args, fetch]).fetchall()
             for r in rows:
-                phrase = shift_text(r) if identifier == "ATT" else tasks.activity_text(r, names, thing="ticket")
+                phrase = tasks.activity_text(r, names, thing="ticket")
                 if not phrase:
                     continue
-                key = f"{identifier}-{r['sequence_id']}" if r["sequence_id"] else None
+                key = f"TSK-{r['sequence_id']}" if r["sequence_id"] else None
                 who = names.get(r["actor_id"], "Someone")
-                title = f" ({r['name']})" if r["name"] and identifier == "TSK" else ""
-                entries.append({"id": r["id"], "at": r["created_at"], "actor_name": who, "area": of_area,
+                title = f" ({r['name']})" if r["name"] else ""
+                entries.append({"id": r["id"], "at": r["created_at"], "actor_name": who, "area": "tickets",
                                 "action": r["field"] or r["verb"], "summary": f"{key or 'A work item'}{title}: {who} {phrase}",
                                 "source": "plane", "key": key, "entity_id": r["issue_id"], "before": None, "after": None})
     except Exception as exc:                              # a malformed ?before= reaches the database as a bad timestamp
@@ -229,5 +207,5 @@ def audit_log(ctx):
     entries = entries[:limit]
     return {"entries": entries, "more": more, "next_before": entries[-1]["at"] if more and entries else None,
             "areas": [{"key": "chart", "label": "Org chart"}, {"key": "tickets", "label": "Tickets"},
-                      {"key": "shifts", "label": "Shifts"}, {"key": "settings", "label": "Settings"},
+                      {"key": "settings", "label": "Settings"},
                       {"key": "workspace", "label": "Workspace settings"}, {"key": "project", "label": "Project settings"}]}

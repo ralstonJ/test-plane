@@ -14,7 +14,7 @@
     @media (prefers-color-scheme: dark) {
       :root { --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7;
               --grid: #2c2c2a; --baseline: #383835; --border: rgba(255,255,255,0.10);
-              --series: #3987e5; --accent: #3987e5; --good: #0ca30c; }
+              --series: #3987e5; --accent: #3987e5; --good: #0ca30c; --critical: #ec6a62; }
     }
     /* Forced by ?theme= when embedded in Plane (Plane's theme wins over the system one). */
     html[data-theme="light"] {
@@ -23,7 +23,7 @@
       --grid: #e1e0d9; --baseline: #c3c2b7; --border: rgba(11,11,11,0.10);
       --series: #2a78d6; --critical: #d03b3b; --accent: #2a78d6; --good: #006300;
     }
-    html[data-theme="dark"] { color-scheme: dark; --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --grid: #2c2c2a; --baseline: #383835; --border: rgba(255,255,255,0.10); --series: #3987e5; --accent: #3987e5; --good: #0ca30c; }
+    html[data-theme="dark"] { color-scheme: dark; --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --grid: #2c2c2a; --baseline: #383835; --border: rgba(255,255,255,0.10); --series: #3987e5; --accent: #3987e5; --good: #0ca30c; --critical: #ec6a62; }
 
     * { box-sizing: border-box; }
     html, body { margin: 0; background: var(--page); color: var(--ink);
@@ -50,51 +50,50 @@
     .tile .value { font-size: 2rem; font-weight: 600; line-height: 1.15; margin-top: 0.15rem; }
     .tile .note { font-size: 0.8rem; color: var(--muted); margin-top: 0.15rem; }
 
-    /* Legend */
-    .legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; margin: 0.9rem 0 0.6rem; font-size: 0.85rem; color: var(--ink-2); }
-    .legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
-    .swatch { width: 14px; height: 10px; border-radius: 0 3px 3px 0; background: var(--series); display: inline-block; }
-    .swatch.flag { background: var(--critical); }
-    .flag-icon { color: var(--critical); font-weight: 700; margin-right: 0.35em; }
-
-    /* Chart: names | plot | values, rows of fixed height so the columns line up */
-    .chart { display: flex; gap: 0.75rem; position: relative; margin-top: 0.5rem; }
-    .names, .values { flex: none; display: flex; flex-direction: column; }
-    .names { width: 11rem; text-align: right; }
-    .values { width: 7.5rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .plot { flex: 1; position: relative; min-width: 0; }
-    .row { height: 32px; display: flex; align-items: center; }
-    .names .row { justify-content: flex-end; overflow: hidden; }
-    .names .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.92rem; }
-    .values .row { font-size: 0.88rem; color: var(--ink); }
-    .plot .row { position: relative; cursor: default; outline: none; border-radius: 4px; }
-    .plot .row:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
-    .bar { position: absolute; left: 0; top: 6px; height: 20px; border-radius: 0 4px 4px 0; background: var(--series); }
-    .bar.flag { background: var(--critical); }
-    .bar.never { background: none; border: 1px solid var(--critical); border-left: none; }
-    .plot .row:hover .bar, .plot .row:focus-visible .bar { filter: brightness(1.12); outline: 2px solid var(--surface); }
-    .gridline { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--grid); }
-    .gridline.base { background: var(--baseline); }
-    .threshold { position: absolute; top: -1.4rem; bottom: 0; width: 1px; background: var(--ink-2); }
-    .threshold span { position: absolute; top: 0; left: 0.35rem; font-size: 0.75rem; color: var(--ink-2); white-space: nowrap; transform: translateY(-0.1rem); }
-    .axis { position: relative; height: 1.6rem; margin-top: 0.25rem; }
-    .axis span { position: absolute; transform: translateX(-50%); font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .axis-title { font-size: 0.75rem; color: var(--muted); text-align: right; }
-    .chart-wrap { padding-top: 1.4rem; }
-
-    /* Tooltip */
-    .tip { position: absolute; z-index: 5; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
-      border-radius: 8px; padding: 0.5rem 0.7rem; font-size: 0.85rem; box-shadow: 0 6px 20px rgba(0,0,0,0.15); min-width: 12rem; max-width: 18rem; }
-    .tip strong { font-size: 1rem; display: block; }
-    .tip .l { color: var(--ink-2); }
-
     /* Table */
     table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin-top: 0.75rem; }
     th, td { text-align: left; padding: 0.45rem 0.4rem; border-bottom: 1px solid var(--grid); vertical-align: top; }
     th { font-weight: 600; color: var(--ink-2); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     .foot { font-size: 0.85rem; color: var(--muted); margin: 0.75rem 0 0; }
-    @media (max-width: 640px) { .names { width: 7rem; } .values { width: 5.5rem; } }
+    .wrap { overflow-x: auto; }
+    main > *, .duo > * { min-width: 0; }  /* a wide table scrolls inside its card instead of widening the page */
+
+    /* Surveyor performance: period selector, scorecard deltas and trends, performers, ranking */
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+    .seg button { font: inherit; font-size: 0.85rem; background: none; border: 0; padding: 0.3rem 0.85rem; color: var(--ink-2); cursor: pointer; }
+    .seg button + button { border-left: 1px solid var(--border); }
+    .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+    .tile .delta { font-size: 0.8rem; margin-top: 0.15rem; color: var(--ink-2); }
+    .good-txt { color: var(--good); } .bad-txt { color: var(--critical); }
+    .spark { display: block; width: 100%; height: 30px; margin-top: 0.6rem; overflow: visible; }
+    .spark .col { fill: var(--baseline); } .spark .col.last { fill: var(--series); }
+    .spark .axis { stroke: var(--grid); stroke-width: 1; }
+    .spark .hit { fill: transparent; }
+    .spark .hit:hover + .col { fill: var(--series); opacity: 0.7; }
+    .duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
+    .perf { list-style: none; margin: 0.75rem 0 0; padding: 0; }
+    .perf li { display: grid; grid-template-columns: 1.5rem 1fr auto; gap: 0 0.75rem; align-items: baseline; padding: 0.55rem 0; border-bottom: 1px solid var(--grid); }
+    .perf li:last-child { border-bottom: 0; }
+    .perf li.empty { display: block; color: var(--muted); font-size: 0.9rem; }
+    .perf .pos { font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .perf .who b { font-weight: 600; }
+    .perf .who span, .perf .val small { display: block; font-size: 0.8rem; color: var(--muted); font-weight: 400; }
+    .perf .val { font-size: 1.2rem; font-weight: 600; text-align: right; }
+    .perf .val small.good-txt { color: var(--good); } .perf .val small.bad-txt { color: var(--critical); }
+    td .role { display: block; font-size: 0.8rem; color: var(--muted); }
+    td.avg { min-width: 9rem; }
+    td.avg b { font-weight: 600; font-variant-numeric: tabular-nums; }
+    .bar { position: relative; height: 8px; margin-top: 0.35rem; }
+    .bar span { position: absolute; left: 0; top: 0; bottom: 0; background: var(--series); border-radius: 0 4px 4px 0; }
+    .bar i { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink-2); }
+    button.who { font: inherit; background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; text-align: left; font-weight: 600; }
+    button.who::before { content: "▸\00a0"; color: var(--muted); font-weight: 400; }
+    button.who[aria-expanded="true"]::before { content: "▾\00a0"; }
+    tr.detail td { background: var(--page); padding: 0.5rem 0.75rem 0.75rem; }
+    tr.detail ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.2rem; }
+    tr.none td { color: var(--muted); }
   </style>
 </head>
 <body>
@@ -102,9 +101,6 @@
     <h1>Attendance analytics</h1>
     <span class="secondary" id="scope"></span>
     <nav>
-      <a href="/clock">Clock in / out</a>
-      <a href="/approvals">Approvals</a><a href="/leave">Leave</a>
-      <a href="/okrs">OKRs</a>
       <a href="/" id="attendance-link">Plane</a>
       <a href="/org">Org chart</a>
       <button type="button" id="refresh">Refresh</button>
@@ -114,43 +110,46 @@
   <main id="main">
     <section class="card center" id="gate">Loading…</section>
 
-    <section class="kpis hidden" id="kpis">
-      <div class="card tile"><div class="label">People</div><div class="value" id="k-people">—</div><div class="note" id="k-people-note"></div></div>
-      <div class="card tile"><div class="label">Flagged: no clock in or out for over a year</div><div class="value" id="k-flagged">—</div><div class="note" id="k-flagged-note"></div></div>
-      <div class="card tile"><div class="label">Clocked in right now</div><div class="value" id="k-in">—</div><div class="note">open shift started today</div></div>
-      <div class="card tile"><div class="label">Shifts recorded</div><div class="value" id="k-shifts">—</div><div class="note" id="k-shifts-note">work items in the Attendance project</div></div>
+    <section class="toolbar hidden" id="s-toolbar">
+      <div class="seg" role="group" aria-label="Period" id="period">
+        <button type="button" data-days="7" aria-pressed="false">7 days</button>
+        <button type="button" data-days="30" aria-pressed="true">30 days</button>
+        <button type="button" data-days="90" aria-pressed="false">90 days</button>
+      </div>
+      <span class="secondary" id="period-note"></span>
     </section>
 
-    <section class="card hidden" id="chart-card">
-      <h2>Days since each person's last clock in or out</h2>
-      <p class="sub">Longest first. Anyone past the 1-year line, or who has never clocked at all, is flagged.</p>
-      <div class="legend">
-        <span><i class="swatch"></i> Within the last year</span>
-        <span><i class="swatch flag"></i> <b class="flag-icon">⚑</b> Flagged: over a year, or never clocked</span>
-      </div>
-      <div class="chart-wrap">
-        <div class="chart" id="chart">
-          <div class="names" id="names"></div>
-          <div class="plot" id="plot"></div>
-          <div class="values" id="values"></div>
-        </div>
-        <div class="chart">
-          <div class="names"></div>
-          <div class="plot"><div class="axis" id="axis"></div></div>
-          <div class="values"></div>
-        </div>
-        <div class="axis-title">days since last clock event</div>
-      </div>
-      <div class="tip" id="tip" hidden></div>
+    <section class="kpis hidden" id="s-kpis">
+      <div class="card tile"><div class="label">Surveyors on a survey now</div><div class="value" id="s-now">—</div><div class="note" id="s-now-note">open visits</div></div>
+      <div class="card tile"><div class="label">Average time per survey</div><div class="value" id="s-avg">—</div><div class="delta" id="s-avg-delta"></div><svg class="spark" id="s-avg-spark" aria-hidden="true"></svg></div>
+      <div class="card tile"><div class="label">Surveys completed</div><div class="value" id="s-done">—</div><div class="delta" id="s-done-delta"></div><svg class="spark" id="s-done-spark" aria-hidden="true"></svg></div>
+      <div class="card tile"><div class="label">Time on survey</div><div class="value" id="s-time">—</div><div class="delta" id="s-time-delta"></div><svg class="spark" id="s-time-spark" aria-hidden="true"></svg></div>
     </section>
 
-    <section class="card hidden" id="table-card">
-      <h2>Everyone, in detail</h2>
-      <table>
-        <thead><tr><th>Person</th><th>Department</th><th>Last clock in</th><th>Last clock out</th><th class="num">Days since</th><th>Status</th></tr></thead>
-        <tbody id="rows"></tbody>
-      </table>
-      <p class="foot">Source: Plane. People are the workspace's members and their department comes from the org chart's role map (<a href="/org">/org</a>); clock times come from the Attendance project, where each shift is a work item whose creation time is the clock in and whose completion time is the clock out.</p>
+    <section class="duo hidden" id="s-performers">
+      <div class="card">
+        <h2>Most busy</h2>
+        <p class="sub">Most time on surveys per working day</p>
+        <ol class="perf" id="busy-list"></ol>
+      </div>
+      <div class="card">
+        <h2>Least busy</h2>
+        <p class="sub">Least time on surveys per working day</p>
+        <ol class="perf" id="quiet-list"></ol>
+      </div>
+    </section>
+
+    <section class="card hidden" id="rank-card">
+      <h2>All surveyors by average time</h2>
+      <p class="sub" id="rank-sub">Highest average time first. Select a surveyor to see their surveys.</p>
+      <div class="wrap">
+        <table id="rank-table">
+          <thead><tr><th>Surveyor</th><th>Average time per survey</th><th class="num">vs team median</th><th class="num" id="rank-prev-head">vs previous 30 days</th><th class="num">Surveys</th><th class="num">Time on survey</th><th class="num">On survey per day</th><th class="num">Idle per day</th><th class="num">Released</th></tr></thead>
+          <tbody id="rank-rows"></tbody>
+        </table>
+      </div>
+      <p class="foot" id="rank-note"></p>
+      <p class="foot">A <b>survey</b> is a visit that ended with <q>Clocked out</q> (the assessment was submitted); its time runs from the clock in to the clock out. <b>Average time per survey</b> is the mean of those times. A visit that ended with <q>Released</q> (the job was given back) is not a survey: it counts under <b>Released</b> and in <b>Time on survey</b>, which adds up every closed visit. The bar's tick is the team median, the median of the surveyors' averages. A <b>working day</b> is a day with a visit and none still open. <b>On survey per day</b> is the time on survey of those days divided by their number; <b>Idle per day</b> is, per working day, the first clock in to the last clock out minus the time on survey. <b>Most busy</b> and <b>Least busy</b> rank by on survey per day the surveyors with at least 2 working days in the period, never the same person in both cards. The surveyors are the people whose role or department in the org chart has <q>survey</q> in its name, plus anyone who did a visit in the period or the one before. A visit is the <q>Clocked in</q> comment and its <q>Clocked out</q> or <q>Released</q> comment that <code>plane-app/surveyor/survey.sh</code> writes on a Surveyor (SRV) task; its times are the comments' own, and it counts on the day it started, in the workspace time zone.</p>
     </section>
   </main>
 
@@ -172,7 +171,7 @@
     const orderWorkspaces = (list) => list.sort((a, b) => (b.slug === WANTED_WORKSPACE) - (a.slug === WANTED_WORKSPACE));
     const rememberWorkspace = (ws) => { try { localStorage.setItem('plane-apps.workspace', ws.slug); } catch {} };
     const asList = (d) => Array.isArray(d) ? d : (d && d.results) || [];
-    const DAY = 86400000, YEAR_DAYS = 365;
+    const DAY = 86400000;
 
     async function api(url) {
       const res = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
@@ -181,8 +180,6 @@
       if (!res.ok) { const e = new Error((data && (data.error || data.detail)) || ('HTTP ' + res.status)); e.status = res.status; throw e; }
       return data;
     }
-    const fmtDateTime = (iso) => iso ? new Date(iso).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-    const fmtDays = (d) => d === null ? 'never' : d.toLocaleString() + (d === 1 ? ' day' : ' days');
 
     // ---- Plane lookups ------------------------------------------------------
     async function findContext() {
@@ -191,8 +188,8 @@
       for (const ws of workspaces) {
         let projects;
         try { projects = asList(await api(`/api/workspaces/${ws.slug}/projects/`)); } catch { continue; }
-        const attendance = projects.find((p) => p.identifier === 'ATT');
-        if (attendance) { rememberWorkspace(ws); return { workspace: ws, attendance }; }
+        const surveyor = projects.find((p) => p.identifier === 'SRV') || null;
+        if (surveyor) { rememberWorkspace(ws); return { workspace: ws, surveyor }; }
       }
       return null;
     }
@@ -206,14 +203,6 @@
       }
       return items;
     }
-    // Departments come from the role map in org-api: each person's department and the ones above it.
-    async function fetchDepartmentIndex(slug) {
-      const byPerson = new Map();
-      let chart;
-      try { chart = await api('/org/api/chart?workspace=' + encodeURIComponent(slug)); } catch { return byPerson; }
-      for (const p of (chart.people || [])) if (p.department) byPerson.set(p.user_id, [(p.department_path && p.department_path.length ? p.department_path : [p.department]).join(' › ')]);
-      return byPerson;
-    }
     async function fetchMembers(slug) {
       const people = new Map();
       for (const r of asList(await api(`/api/workspaces/${slug}/members/`))) {
@@ -224,133 +213,292 @@
       return people;
     }
 
-    // ---- shifts: one Attendance work item each ------------------------------
-    function toShift(i) {
-      const outAt = i.completed_at || null;
-      return { id: i.id, person: (i.assignee_ids && i.assignee_ids[0]) || i.created_by,
-               inAt: i.created_at, outAt, open: !outAt && i.state__group === 'started' };
+    // ---- surveyors: visits recorded as comments on Surveyor (SRV) tasks ------
+    const SURVEY_SOURCE = 'surveyor-clock';
+    const MENTION = /entity_identifier="([0-9a-fA-F-]{36})"/;
+    async function mapLimit(items, limit, fn) {
+      let next = 0;
+      const worker = async () => { while (next < items.length) { const i = next++; await fn(items[i]); } };
+      await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
     }
-    function summarize(shifts) {
-      const per = new Map();
-      for (const s of shifts) {
-        if (!per.has(s.person)) per.set(s.person, { lastIn: null, lastOut: null, open: null, count: 0 });
-        const p = per.get(s.person);
-        p.count++;
-        if (!p.lastIn || s.inAt > p.lastIn) p.lastIn = s.inAt;
-        if (s.outAt && (!p.lastOut || s.outAt > p.lastOut)) p.lastOut = s.outAt;
-        if (s.open && (!p.open || s.inAt > p.open.inAt)) p.open = s;
-      }
-      return per;
-    }
-
-    // ---- data assembly ------------------------------------------------------
-    function buildRows(memberNames, deptIndex, per) {
-      const now = Date.now();
-      const ids = new Set([...memberNames.keys(), ...per.keys()]);
-      const rows = [];
-      for (const id of ids) {
-        const s = per.get(id);
-        const lastIn = s ? s.lastIn : null, lastOut = s ? s.lastOut : null;
-        const lastTs = [lastIn, lastOut].filter(Boolean).map((t) => new Date(t).getTime()).sort((a, b) => b - a)[0] || null;
-        const days = lastTs ? Math.floor((now - lastTs) / DAY) : null;
-        const openSession = !!(s && s.open);
-        rows.push({ id, name: memberNames.get(id) || id, days, flagged: days === null || days > YEAR_DAYS, openSession,
-                    lastIn, lastOut, departments: deptIndex.get(id) || [],
-                    clockedInNow: openSession && (now - new Date(s.open.inAt).getTime()) < DAY });
-      }
-      rows.sort((a, b) => (b.days === null ? Infinity : b.days) - (a.days === null ? Infinity : a.days) || a.name.localeCompare(b.name));
-      return rows;
-    }
-    function statusText(r) {
-      if (!r.flagged) return 'Within the last year';
-      if (r.days === null) return 'Never clocked in';
-      return r.openSession ? 'Over a year · clocked in, never clocked out' : 'Over a year since last clock event';
-    }
-
-    // ---- rendering ----------------------------------------------------------
-    function renderKpis(rows, shiftCount) {
-      const flagged = rows.filter((r) => r.flagged);
-      $('k-people').textContent = rows.length.toLocaleString();
-      $('k-people-note').textContent = rows.filter((r) => r.departments.length).length + ' assigned to a department';
-      $('k-flagged').textContent = (flagged.length ? '⚑ ' : '') + flagged.length.toLocaleString();
-      $('k-flagged-note').textContent = flagged.length ? flagged.map((r) => r.name).join(', ') : 'everyone has clocked within the year';
-      $('k-in').textContent = rows.filter((r) => r.clockedInNow).length.toLocaleString();
-      $('k-shifts').textContent = shiftCount.toLocaleString();
-    }
-
-    function renderChart(rows) {
-      const maxDays = Math.max(YEAR_DAYS, ...rows.map((r) => r.days ?? 0));
-      const axisMax = Math.ceil((maxDays * 1.12) / 100) * 100;
-      const step = Math.max(100, Math.round(axisMax / 5 / 100) * 100);
-      const pct = (d) => (Math.min(d, axisMax) / axisMax * 100) + '%';
-
-      const names = $('names'), plot = $('plot'), values = $('values');
-      names.textContent = ''; plot.textContent = ''; values.textContent = '';
-
-      for (let t = 0; t <= axisMax; t += step) {
-        const g = document.createElement('div'); g.className = 'gridline' + (t === 0 ? ' base' : ''); g.style.left = pct(t); plot.appendChild(g);
-      }
-      const th = document.createElement('div'); th.className = 'threshold'; th.style.left = pct(YEAR_DAYS);
-      const thl = document.createElement('span'); thl.textContent = '1 year'; th.appendChild(thl); plot.appendChild(th);
-
-      for (const r of rows) {
-        const n = document.createElement('div'); n.className = 'row';
-        const ns = document.createElement('span'); ns.textContent = r.name; ns.title = r.name; n.appendChild(ns); names.appendChild(n);
-
-        const row = document.createElement('div'); row.className = 'row'; row.tabIndex = 0; row.setAttribute('role', 'img');
-        row.setAttribute('aria-label', `${r.name}: ${fmtDays(r.days)} since last clock event. ${statusText(r)}.`);
-        const bar = document.createElement('div');
-        bar.className = 'bar' + (r.flagged ? ' flag' : '') + (r.days === null ? ' never' : '');
-        // 0 days (clocked today) still gets a 3px mark at the baseline, so no row reads as missing.
-        bar.style.width = r.days === null ? '100%' : (r.days === 0 ? '3px' : pct(r.days));
-        row.appendChild(bar);
-        row.addEventListener('pointerenter', (ev) => showTip(r, ev)); row.addEventListener('pointermove', (ev) => showTip(r, ev));
-        row.addEventListener('pointerleave', hideTip); row.addEventListener('focus', (ev) => showTip(r, ev)); row.addEventListener('blur', hideTip);
-        plot.appendChild(row);
-
-        const v = document.createElement('div'); v.className = 'row';
-        if (r.flagged) {  // direct-label only the story: the flagged people
-          const icon = document.createElement('b'); icon.className = 'flag-icon'; icon.textContent = '⚑';
-          v.appendChild(icon); v.appendChild(document.createTextNode(r.days === null ? 'never' : r.days.toLocaleString() + ' d'));
+    // Tasks picked in the window (start date) or still in the started group; each one's visit comments.
+    async function fetchVisits(slug, project, days) {
+      const since = new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
+      const tasks = (await fetchAllIssues(slug, project.id))
+        .filter((t) => t.state__group === 'started' || (t.start_date && t.start_date >= since));
+      const visits = [];
+      await mapLimit(tasks, 6, async (t) => {
+        const comments = asList(await api(`/api/workspaces/${slug}/projects/${project.id}/issues/${t.id}/comments/`));
+        const byN = new Map();
+        for (const c of comments) {
+          const m = c.external_source === SURVEY_SOURCE && /:(in|out):(\d+)$/.exec(c.external_id || '');
+          if (!m) continue;
+          const v = byN.get(m[2]) || { task: t, n: +m[2], inAt: null, outAt: null, who: null, released: false };
+          const who = (MENTION.exec(c.comment_html || '') || [])[1] || null;
+          if (m[1] === 'in') { v.inAt = c.created_at; v.who = who || v.who; }
+          else { v.outAt = c.created_at; v.released = /Released/.test(c.comment_html || ''); v.who = v.who || who; }
+          byN.set(m[2], v);
         }
-        values.appendChild(v);
+        // The surveyor is the person the clock-in comment mentions; a job also carries the Head of Claims as
+        // assignee, so the assignee stands in only when there is exactly one (a comment written by hand).
+        const only = (t.assignee_ids || []).length === 1 ? t.assignee_ids[0] : null;
+        for (const v of byN.values()) if (v.inAt) { v.who = v.who || only; visits.push(v); }
+      });
+      return visits;
+    }
+    // The org chart (org-api): each person's role and department, to list every surveyor, also one with no visit yet.
+    async function fetchChart(slug) {
+      try { return { people: asList((await api('/org/api/chart?workspace=' + encodeURIComponent(slug))).people) }; }
+      catch (e) { return { people: [], error: e }; }
+    }
+    function inZone(tz) {
+      try { new Intl.DateTimeFormat('en-CA', { timeZone: tz }); return tz; } catch { return undefined; }
+    }
+    const dayKey = (iso, tz) => new Date(iso).toLocaleDateString('en-CA', { timeZone: tz });
+    const fmtDay = (key) => new Date(key + 'T12:00:00Z').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    const fmtDate = (ms, tz) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: tz });
+    const fmtTime = (iso, tz) => iso ? new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone: tz }) : '—';
+    const minutesOf = (a, b) => Math.max(0, Math.round((new Date(b) - new Date(a)) / 60000));
+    const fmtDur = (min) => { const m = Math.round(min); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm'; };
+    const plural = (n, one, many) => n.toLocaleString() + ' ' + (n === 1 ? one : many);
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+    function surveyDays(visits, tz) {
+      const days = new Map();
+      for (const v of visits) {
+        const day = dayKey(v.inAt, tz), key = (v.who || '?') + '|' + day;
+        if (!days.has(key)) days.set(key, { who: v.who, day, visits: [], firstIn: null, lastOut: null, minutes: 0, open: 0 });
+        const d = days.get(key);
+        d.visits.push(v);
+        if (!d.firstIn || v.inAt < d.firstIn) d.firstIn = v.inAt;
+        if (v.outAt) { if (!d.lastOut || v.outAt > d.lastOut) d.lastOut = v.outAt; d.minutes += minutesOf(v.inAt, v.outAt); }
+        else d.open++;
       }
-      const axis = $('axis'); axis.textContent = '';
-      for (let t = 0; t <= axisMax; t += step) { const s = document.createElement('span'); s.style.left = pct(t); s.textContent = t.toLocaleString(); axis.appendChild(s); }
+      return [...days.values()];
     }
 
-    function showTip(r, ev) {
-      const tip = $('tip'); tip.textContent = '';
-      const strong = document.createElement('strong'); strong.textContent = r.days === null ? 'Never clocked in' : fmtDays(r.days) + ' since last clock event'; tip.appendChild(strong);
-      const lines = [[r.name, ''], ['Last clock in', fmtDateTime(r.lastIn)], ['Last clock out', fmtDateTime(r.lastOut)],
-                     ['Department', r.departments.join(', ') || '—'], ['Status', statusText(r)]];
-      for (const [l, val] of lines) { const d = document.createElement('div'); if (val) { const s = document.createElement('span'); s.className = 'l'; s.textContent = l + ': '; d.appendChild(s); d.appendChild(document.createTextNode(val)); } else d.textContent = l; tip.appendChild(d); }
-      tip.hidden = false;
-      const card = $('chart-card').getBoundingClientRect();
-      const x = (ev.clientX || (ev.target.getBoundingClientRect().left + 40)) - card.left + 14;
-      const y = (ev.clientY || ev.target.getBoundingClientRect().top) - card.top + 14;
-      tip.style.left = Math.min(x, card.width - tip.offsetWidth - 8) + 'px';
-      tip.style.top = y + 'px';
-    }
-    function hideTip() { $('tip').hidden = true; }
+    // ---- surveyor performance: one period, compared with the period before -----
+    const PERIODS = [7, 30, 90], MIN_DAYS = 2, LIST_SIZE = 3;
+    const SURVEYOR = /survey/i;  // a role or department name that makes someone a surveyor
+    const PERIOD_KEY = 'plane-apps.attendance.period';
+    let period = (() => { try { const p = +localStorage.getItem(PERIOD_KEY); return PERIODS.includes(p) ? p : 30; } catch { return 30; } })();
+    let state = null, fetchSeq = 0;
+    const expanded = new Set();  // surveyors whose surveys are shown, kept across a period change
 
-    function renderTable(rows) {
-      const body = $('rows'); body.textContent = '';
-      for (const r of rows) {
-        const tr = document.createElement('tr');
-        const cells = [r.name, r.departments.join(', ') || '—', fmtDateTime(r.lastIn), fmtDateTime(r.lastOut)];
-        for (const t of cells) { const td = document.createElement('td'); td.textContent = t; tr.appendChild(td); }
-        const num = document.createElement('td'); num.className = 'num'; num.textContent = r.days === null ? '—' : r.days.toLocaleString(); tr.appendChild(num);
-        const st = document.createElement('td');
-        if (r.flagged) { const i = document.createElement('b'); i.className = 'flag-icon'; i.textContent = '⚑'; st.appendChild(i); }
-        st.appendChild(document.createTextNode(statusText(r))); tr.appendChild(st);
+    const isSurvey = (v) => v.outAt && !v.released;
+    const startedAt = (v) => new Date(v.inAt).getTime();
+    const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
+    function summarize(visits) {
+      const surveys = visits.filter(isSurvey);
+      const mins = surveys.map((v) => minutesOf(v.inAt, v.outAt));
+      return {
+        surveys: surveys.length,
+        avg: surveys.length ? mins.reduce((a, b) => a + b, 0) / surveys.length : null,
+        time: visits.filter((v) => v.outAt).reduce((s, v) => s + minutesOf(v.inAt, v.outAt), 0),
+        released: visits.filter((v) => v.released).length,
+      };
+    }
+    // Working days: days with a visit and none still open (an open day's end is not known yet). Busy is the
+    // time on survey; idle is the rest of the day between the first clock in and the last clock out.
+    function workOf(visits, tz) {
+      const days = surveyDays(visits, tz).filter((d) => !d.open && d.lastOut);
+      const busy = days.reduce((s, d) => s + d.minutes, 0);
+      const idle = days.reduce((s, d) => s + Math.max(0, minutesOf(d.firstIn, d.lastOut) - d.minutes), 0);
+      const n = days.length;
+      return { days: n, busy, idle, busyPerDay: n ? busy / n : null, idlePerDay: n ? idle / n : null };
+    }
+    // A change in time: negative is faster, which is good.
+    function timeDelta(target, d, against) {
+      target.className = target.className.replace(/\s*(good|bad)-txt/g, '');
+      if (Math.round(d) === 0) { target.textContent = against ? 'same as ' + against : 'same'; return; }
+      target.textContent = (d < 0 ? '▼ ' : '▲ ') + fmtDur(Math.abs(d)) + (d < 0 ? ' faster' : ' slower') + (against ? ' than ' + against : '');
+      target.classList.add(d < 0 ? 'good-txt' : 'bad-txt');
+    }
+
+    // Column sparkline of one figure per bucket of the period; the newest bucket in the accent.
+    function spark(svg, buckets, valueOf, fmt, tz) {
+      svg.textContent = '';
+      const W = Math.max(80, svg.clientWidth || 200), H = 30, n = buckets.length;
+      const vals = buckets.map((b) => valueOf(b.visits));
+      const max = Math.max(0, ...vals.filter((v) => v != null));
+      const slot = W / n, bw = Math.max(2, Math.min(24, slot - 2));
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      const NS = 'http://www.w3.org/2000/svg';
+      const add = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); svg.appendChild(e); return e; };
+      add('line', { class: 'axis', x1: 0, x2: W, y1: H - 0.5, y2: H - 0.5 });
+      buckets.forEach((b, i) => {
+        const v = vals[i], x = i * slot + (slot - bw) / 2;
+        const hit = add('rect', { class: 'hit', x: i * slot, y: 0, width: slot, height: H });
+        const t = document.createElementNS(NS, 'title');
+        const span = b.days === 1 ? fmtDate(b.end - 1, tz) : fmtDate(b.start, tz) + ' – ' + fmtDate(b.end - 1, tz);
+        t.textContent = span + ': ' + (v == null ? 'no surveys' : fmt(v));
+        hit.appendChild(t);
+        const h = v == null || !max ? 0 : Math.max(2, (v / max) * (H - 3));
+        const y = H - 1 - h, r = Math.min(2, bw / 2, h);
+        add('path', { class: 'col' + (i === n - 1 ? ' last' : ''), d: h ? `M${x},${H - 1}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${H - 1}Z` : '' });
+      });
+    }
+    function bucketsOf(visits, now, from) {
+      const days = period <= 7 ? 1 : period <= 30 ? 3 : 7, n = Math.ceil(period / days);
+      const out = Array.from({ length: n }, (_, i) => {
+        const end = now - (n - 1 - i) * days * DAY;
+        return { end, start: Math.max(from, end - days * DAY), days, visits: [] };
+      });
+      for (const v of visits) {
+        const i = n - 1 - Math.floor((now - startedAt(v)) / (days * DAY));
+        if (i >= 0 && i < n) out[i].visits.push(v);
+      }
+      return out;
+    }
+
+    function render() {
+      const { ctx, tz, memberNames, chart, visits } = state;
+      const now = Date.now(), from = now - period * DAY, prevFrom = now - 2 * period * DAY;
+      const against = `the previous ${period} days`;
+      const cur = visits.filter((v) => startedAt(v) >= from);
+      const prev = visits.filter((v) => startedAt(v) >= prevFrom && startedAt(v) < from);
+      const chartBy = new Map(chart.people.map((p) => [p.user_id, p]));
+      // The name the org chart gives the person; Plane's display name only for someone not in the chart.
+      const name = (id) => (id && id !== '?' && ((chartBy.get(id) || {}).full_name || memberNames.get(id) || (chartBy.get(id) || {}).display_name)) || 'Unknown surveyor';
+      const whoOf = (v) => v.who || '?';
+
+      $('period-note').textContent = `Last ${period} days, compared with the ${period} days before. Times in the workspace time zone (${tz || 'browser time'}).`;
+      for (const b of $('period').querySelectorAll('button')) b.setAttribute('aria-pressed', String(+b.dataset.days === period));
+
+      // Scorecard
+      const open = visits.filter((v) => !v.outAt);
+      $('s-now').textContent = new Set(open.map(whoOf)).size.toLocaleString();
+      $('s-now-note').textContent = open.length ? open.map((v) => `${name(v.who)} on SRV-${v.task.sequence_id}`).join(', ') : 'nobody is clocked in on a survey';
+      const team = summarize(cur), before = summarize(prev);
+      $('s-avg').textContent = team.avg == null ? '—' : fmtDur(team.avg);
+      const avgDelta = $('s-avg-delta');
+      if (team.avg == null) { avgDelta.className = 'delta'; avgDelta.textContent = 'no completed surveys in this period'; }
+      else if (before.avg == null) { avgDelta.className = 'delta'; avgDelta.textContent = 'no completed surveys in ' + against; }
+      else timeDelta(avgDelta, team.avg - before.avg, against);
+      $('s-done').textContent = team.surveys.toLocaleString();
+      const doneDelta = $('s-done-delta'), dd = team.surveys - before.surveys;
+      doneDelta.className = 'delta' + (dd > 0 ? ' good-txt' : dd < 0 ? ' bad-txt' : '');
+      doneDelta.textContent = dd === 0 ? 'same as ' + against : (dd > 0 ? '▲ ' : '▼ ') + Math.abs(dd).toLocaleString() + (dd > 0 ? ' more' : ' fewer') + ' than ' + against;
+      $('s-time').textContent = fmtDur(team.time);
+      const td0 = team.time - before.time;
+      $('s-time-delta').textContent = td0 === 0 ? 'same as ' + against : (td0 > 0 ? '▲ ' : '▼ ') + fmtDur(Math.abs(td0)) + (td0 > 0 ? ' more' : ' less') + ' than ' + against;
+      const buckets = bucketsOf(cur, now, from);
+      spark($('s-avg-spark'), buckets, (vs) => summarize(vs).avg, (v) => fmtDur(v) + ' average', tz);
+      spark($('s-done-spark'), buckets, (vs) => summarize(vs).surveys || null, (v) => plural(v, 'survey', 'surveys'), tz);
+      spark($('s-time-spark'), buckets, (vs) => summarize(vs).time || null, (v) => fmtDur(v) + ' on survey', tz);
+
+      // Everyone who is a surveyor: by the org chart, or by a visit in this period or the one before.
+      const isSurveyor = (p) => SURVEYOR.test(p.title || '') || SURVEYOR.test(p.department || '') || (p.department_path || []).some((d) => SURVEYOR.test(d));
+      const ids = new Set([...chart.people.filter(isSurveyor).map((p) => p.user_id), ...cur.map(whoOf), ...prev.map(whoOf)]);
+      const people = [...ids].map((id) => {
+        const mine = cur.filter((v) => whoOf(v) === id);
+        const p = chartBy.get(id);
+        return { id, name: name(id), role: p ? (p.title || 'no role') : (id === '?' ? 'the clock-in names nobody' : 'not in the org chart'),
+                 visits: mine, now: summarize(mine), work: workOf(mine, tz), before: summarize(prev.filter((v) => whoOf(v) === id)) };
+      });
+      const teamMedian = median(people.filter((r) => r.now.avg != null).map((r) => r.now.avg));
+
+      // Most busy and Least busy: by time on survey per working day, from the surveyors with at least MIN_DAYS
+      // working days; each card takes at most half of them, so nobody is in both.
+      const eligible = people.filter((r) => r.work.days >= MIN_DAYS)
+        .sort((a, b) => b.work.busyPerDay - a.work.busyPerDay || a.name.localeCompare(b.name));
+      const k = Math.min(LIST_SIZE, Math.floor(eligible.length / 2));
+      const fillBusy = (list, rows) => {
+        list.textContent = '';
+        if (!rows.length) {
+          list.appendChild(el('li', 'empty', `Needs at least two surveyors with ${MIN_DAYS} or more working days in the last ${period} days; ${eligible.length ? 'only one has' : 'none has'} that many.`));
+          return;
+        }
+        rows.forEach((r, i) => {
+          const li = el('li');
+          li.appendChild(el('span', 'pos', String(i + 1)));
+          const who = el('span', 'who'); who.appendChild(el('b', null, r.name)); who.appendChild(el('span', null, `${r.role} · ${plural(r.work.days, 'working day', 'working days')}`));
+          li.appendChild(who);
+          const val = el('span', 'val', fmtDur(r.work.busyPerDay) + ' a day');
+          val.appendChild(el('small', null, `on survey; ${fmtDur(r.work.idlePerDay)} idle a day`));
+          li.appendChild(val);
+          list.appendChild(li);
+        });
+      };
+      fillBusy($('busy-list'), eligible.slice(0, k));
+      fillBusy($('quiet-list'), eligible.slice(eligible.length - k).reverse());
+
+      // Ranking: highest average first; surveyors without a survey in the period last, by name.
+      people.sort((a, b) => (a.now.avg == null) - (b.now.avg == null) || (b.now.avg || 0) - (a.now.avg || 0) || a.name.localeCompare(b.name));
+      const max = Math.max(0, ...people.map((r) => r.now.avg || 0));
+      $('rank-prev-head').textContent = `vs previous ${period} days`;
+      $('rank-sub').textContent = `Last ${period} days, highest average time first. Select a surveyor to see their visits.`;
+      const body = $('rank-rows'); body.textContent = '';
+      const slug = ctx.workspace.slug;
+      for (const r of people) {
+        const tr = el('tr', r.now.avg == null ? 'none' : null);
+        const nameCell = el('td');
+        const btn = el('button', 'who', r.name); btn.type = 'button'; btn.setAttribute('aria-expanded', String(expanded.has(r.id)));
+        nameCell.appendChild(btn); nameCell.appendChild(el('span', 'role', r.role)); tr.appendChild(nameCell);
+        const avgCell = el('td', 'avg');
+        if (r.now.avg == null) avgCell.textContent = 'no surveys';
+        else {
+          avgCell.appendChild(el('b', null, fmtDur(r.now.avg)));
+          const bar = el('div', 'bar'); bar.title = `${r.name}: ${fmtDur(r.now.avg)} average over ${plural(r.now.surveys, 'survey', 'surveys')}; team median ${fmtDur(teamMedian)}`;
+          const fill = el('span'); fill.style.width = (max ? r.now.avg / max * 100 : 0) + '%'; bar.appendChild(fill);
+          const tick = el('i'); tick.style.left = (max ? teamMedian / max * 100 : 0) + '%'; bar.appendChild(tick);
+          avgCell.appendChild(bar);
+        }
+        tr.appendChild(avgCell);
+        const vsTeam = el('td', 'num'); if (r.now.avg == null) vsTeam.textContent = '—'; else timeDelta(vsTeam, r.now.avg - teamMedian, ''); tr.appendChild(vsTeam);
+        const vsPrev = el('td', 'num');
+        if (r.now.avg == null) vsPrev.textContent = '—';
+        else if (r.before.avg == null) { vsPrev.textContent = 'no surveys before'; vsPrev.classList.add('muted'); }
+        else timeDelta(vsPrev, r.now.avg - r.before.avg, '');
+        tr.appendChild(vsPrev);
+        tr.appendChild(el('td', 'num', r.now.surveys.toLocaleString()));
+        tr.appendChild(el('td', 'num', r.now.time ? fmtDur(r.now.time) : '—'));
+        const dayTitle = r.work.days ? `${plural(r.work.days, 'working day', 'working days')}: ${fmtDur(r.work.busy)} on survey, ${fmtDur(r.work.idle)} idle` : '';
+        const busyCell = el('td', 'num', r.work.busyPerDay == null ? '—' : fmtDur(r.work.busyPerDay)); busyCell.title = dayTitle; tr.appendChild(busyCell);
+        const idleCell = el('td', 'num', r.work.idlePerDay == null ? '—' : fmtDur(r.work.idlePerDay)); idleCell.title = dayTitle; tr.appendChild(idleCell);
+        tr.appendChild(el('td', 'num', r.now.released.toLocaleString()));
         body.appendChild(tr);
+
+        // Drill-down: this surveyor's visits in the period, longest first.
+        const detail = el('tr', 'detail' + (expanded.has(r.id) ? '' : ' hidden'));
+        const dc = el('td'); dc.colSpan = 9; detail.appendChild(dc);
+        const list = el('ul');
+        const sorted = [...r.visits].sort((a, b) => (!a.outAt) - (!b.outAt) || minutesOf(b.inAt, b.outAt || b.inAt) - minutesOf(a.inAt, a.outAt || a.inAt));
+        if (!sorted.length) dc.appendChild(el('span', 'muted', `No visits in the last ${period} days.`));
+        for (const v of sorted) {
+          const li = el('li');
+          const a = el('a', null, `SRV-${v.task.sequence_id}` + (v.n > 1 ? ` (visit ${v.n})` : ''));
+          a.href = `/${slug}/projects/${ctx.surveyor.id}/issues/${v.task.id}/`; a.title = v.task.name;
+          li.appendChild(a);
+          const how = !v.outAt ? 'open' : (v.released ? 'released, ' : '') + fmtDur(minutesOf(v.inAt, v.outAt));
+          li.appendChild(document.createTextNode(` · ${v.task.name} · ${fmtDay(dayKey(v.inAt, tz))}, ${fmtTime(v.inAt, tz)} – ${v.outAt ? fmtTime(v.outAt, tz) : 'now'} · ${how}`));
+          list.appendChild(li);
+        }
+        if (sorted.length) dc.appendChild(list);
+        body.appendChild(detail);
+        btn.addEventListener('click', () => {
+          const show = detail.classList.toggle('hidden') === false;
+          btn.setAttribute('aria-expanded', String(show));
+          if (show) expanded.add(r.id); else expanded.delete(r.id);
+        });
       }
+      const notes = [];
+      if (chart.error) notes.push(`Only surveyors with a visit are listed: the org chart could not be read (${chart.error.message}).`);
+      else if (!chart.people.some(isSurveyor)) notes.push('Only surveyors with a visit are listed: no role or department in the org chart has "survey" in its name.');
+      $('rank-note').textContent = notes.join(' ');
+      $('rank-note').classList.toggle('hidden', !notes.length);
     }
 
     // ---- load ---------------------------------------------------------------
+    const PERF_SECTIONS = ['s-toolbar', 's-kpis', 's-performers', 'rank-card'];
+    function showVisitsError(e) {
+      for (const id of PERF_SECTIONS) $(id).classList.add('hidden');
+      $('gate').classList.remove('hidden');
+      $('gate').textContent = 'Could not read the Surveyor project: ' + e.message
+        + (e.status === 403 ? ' (you are not a member of the Surveyor project; ask its admin to add you).' : '');
+    }
     async function load() {
-      const main = $('main'), gate = $('gate');
+      const main = $('main'), gate = $('gate'), seq = ++fetchSeq;
       main.classList.add('loading');
       try {
         let ctx;
@@ -359,30 +507,57 @@
           if (e.status === 401 || e.status === 403) { gate.innerHTML = '<a href="/">Sign in to Plane</a> to see attendance analytics.'; return; }
           throw e;
         }
-        if (!ctx) { gate.classList.remove('hidden'); gate.textContent = 'No Attendance project (identifier ATT) is visible to your account. Run plane-app/mock/seed.py, or ask an admin to add you to the workspace.'; return; }
+        if (!ctx) { gate.classList.remove('hidden'); gate.textContent = 'No Surveyor project (identifier SRV) is visible to your account. Ask an admin of the workspace to add you to it.'; return; }
         $('scope').textContent = ctx.workspace.name + ' workspace';
-        $('attendance-link').href = `/${ctx.workspace.slug}/projects/${ctx.attendance.id}/issues/`;
-        $('attendance-link').textContent = 'Attendance in Plane';
+        $('attendance-link').href = `/${ctx.workspace.slug}/projects/${ctx.surveyor.id}/issues/`;
+        $('attendance-link').textContent = 'Surveyor in Plane';
+        const tz = inZone(ctx.workspace.timezone), days = 2 * period;
 
-        const [memberNames, deptIndex, issues] = await Promise.all([
+        const [memberNames, chart, visits] = await Promise.all([
           fetchMembers(ctx.workspace.slug),
-          fetchDepartmentIndex(ctx.workspace.slug),
-          fetchAllIssues(ctx.workspace.slug, ctx.attendance.id),
+          fetchChart(ctx.workspace.slug),
+          fetchVisits(ctx.workspace.slug, ctx.surveyor, days).catch((e) => e),
         ]);
-        const shifts = issues.map(toShift);
-        const rows = buildRows(memberNames, deptIndex, summarize(shifts));
-        renderKpis(rows, shifts.length);
-        renderChart(rows);
-        renderTable(rows);
+        if (seq !== fetchSeq) return;
         gate.classList.add('hidden');
-        for (const id of ['kpis', 'chart-card', 'table-card']) $(id).classList.remove('hidden');
+        if (visits instanceof Error) { state = null; showVisitsError(visits); return; }
+        state = { ctx, tz, memberNames, chart, visits, loadedDays: days };
+        for (const id of PERF_SECTIONS) $(id).classList.remove('hidden');
+        render();
       } catch (e) {
         gate.classList.remove('hidden');
         gate.textContent = 'Could not load analytics: ' + e.message;
       } finally {
-        main.classList.remove('loading');
+        if (seq === fetchSeq) main.classList.remove('loading');
       }
     }
+    // A longer period needs the visits of twice its length (it is compared with the one before): read them once.
+    async function setPeriod(days) {
+      period = days;
+      try { localStorage.setItem(PERIOD_KEY, String(days)); } catch {}
+      if (!state) return;
+      if (2 * days > state.loadedDays) {
+        const seq = ++fetchSeq, main = $('main');
+        main.classList.add('loading');
+        try {
+          const visits = await fetchVisits(state.ctx.workspace.slug, state.ctx.surveyor, 2 * days);
+          if (seq !== fetchSeq) return;
+          state.visits = visits; state.loadedDays = 2 * days;
+        } catch (e) {
+          if (seq === fetchSeq) { state = null; showVisitsError(e); }
+          return;
+        } finally {
+          if (seq === fetchSeq) main.classList.remove('loading');
+        }
+      }
+      render();
+    }
+    $('period').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-days]');
+      if (b && +b.dataset.days !== period) setPeriod(+b.dataset.days);
+    });
+    let resizeTimer = null;
+    window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (state) render(); }, 150); });
     $('refresh').addEventListener('click', load);
     load();
   </script>

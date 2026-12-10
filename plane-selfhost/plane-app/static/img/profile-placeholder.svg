@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" width="112" height="112" role="img" aria-labelledby="t">
+  <title id="t">Profile image (placeholder)</title>
+  <!-- Static placeholder for the profile image of /org (My profile and the profile dialog). Replace this file to change the picture. -->
+  <rect width="112" height="112" fill="#e4eaf7"/>
+  <circle cx="56" cy="44" r="20" fill="#9fb3e6"/>
+  <path d="M20 112 C20 86 36 72 56 72 C76 72 92 86 92 112 Z" fill="#9fb3e6"/>
+</svg>

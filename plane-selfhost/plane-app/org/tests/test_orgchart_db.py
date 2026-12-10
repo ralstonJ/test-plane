@@ -20,13 +20,16 @@ import os
 import unittest
 import uuid
 from datetime import timedelta
+from unittest import mock
 from urllib.parse import urlsplit
 
 import psycopg
 
 import core
+import members  # noqa: F401  (registers the routes)
 import orgchart  # noqa: F401  (registers the routes)
 import settings  # noqa: F401  (registers the routes)
+import tasks  # noqa: F401  (registers its on_person_left hook: a leaver's open tasks go back to the queue)
 from core import ApiError, Ctx, dumps
 
 HR = {"can_edit_chart": True, "visibility_scope": "all"}
@@ -189,6 +192,7 @@ class OrgChartApi(unittest.TestCase):
         self.assertEqual(bob["role"], "individual_contributor")
         self.assertEqual(bob["title"], "Claim Handler")
         self.assertEqual(bob["department_path"], ["Executive office", "Claims", "Claim handling"])
+        self.assertEqual(bob["full_name"], "Bob")   # the name in the role map, not the login's display name
         # Head of Claims is vacant: its reports report to the role above
         self.assertEqual(carol["manager_user_id"], self.uid("Maya"))
         self.assertEqual(carol["role"], "manager")
@@ -522,6 +526,141 @@ class OrgChartApi(unittest.TestCase):
                                                     "acting_person_id": people["Alice"]})["role"]
         self.assertEqual(made["acting_person_id"], people["Alice"])
 
+    # ---- a login put out of the workspace (members.py) ---------------------------------------
+    def put_out(self, who, target=None, plane_says=(204, None), plane_does=True):
+        """`who` removes `target` on Plane's Members settings page, or leaves when there is no target,
+        the way members.py hands it on. The stand-in for Plane deactivates the membership, as Plane
+        does, when it answers 2xx and `plane_does`."""
+        leaving = self.uid(target or who)
+
+        def plane(host, method, path, body, headers):
+            if plane_does and 200 <= plane_says[0] < 300:
+                self.conn.execute("UPDATE workspace_members SET is_active = false WHERE workspace_id = %s AND member_id = %s",
+                                  (self.ws["id"], leaving))
+            return plane_says
+        if target:
+            row = self.conn.execute("SELECT id FROM workspace_members WHERE workspace_id = %s AND member_id = %s",
+                                    (self.ws["id"], leaving)).fetchone()
+            method, path, query = "DELETE", "/members/remove", {"member": str(row["id"])}
+            # Only the instance admin removes a member (wssettings.py): the remover is made one here.
+            instance = self.conn.execute("SELECT id FROM instances LIMIT 1").fetchone()
+            if not instance:
+                self.skipTest("Plane has not registered its instance yet")
+            self.conn.execute(
+                """INSERT INTO instance_admins (id, role, is_verified, instance_id, user_id, created_at, updated_at)
+                   SELECT %s, 20, true, %s, %s, now(), now()
+                    WHERE NOT EXISTS (SELECT 1 FROM instance_admins WHERE user_id = %s AND deleted_at IS NULL)""",
+                (uuid.uuid4(), instance["id"], self.uid(who), self.uid(who)))
+        else:
+            method, path, query = "POST", "/members/leave", {}
+        handler = next(h for m, regex, h, _ in core.ROUTES if m == method and regex.match("/org/api" + path))
+        role = core.membership(self.conn, self.ws["id"], self.uid(who))["role"]
+        ctx = Ctx(self.conn, self.users[who], self.ws, role, {"workspace": self.ws["slug"], **query}, {}, {},
+                  cookie="session-id=abc123", host="plane.test")
+        with mock.patch.object(members.plane, "forward", side_effect=plane) as forward, self.conn.transaction():
+            result = handler(ctx)
+        self.assertEqual(forward.call_count, 1)
+        return result
+
+    def chart_rows(self, person_id, action="person_left_workspace"):
+        return self.conn.execute("SELECT actor_name, summary FROM custom_audit WHERE workspace_id = %s AND area = 'chart' AND action = %s "
+                                 "AND entity_id = %s", (self.ws["id"], action, person_id)).fetchall()
+
+    def test_a_member_removed_from_the_workspace_leaves_the_chart(self):
+        s = self.structure()
+        carol, today = self.ids("people", s)["Carol"], s["today"]
+        self.assertEqual(self.put_out("Admin", "Carol"), (204, None))            # Plane's answer, unchanged
+        left = self.person_now(carol)
+        self.assertEqual((left["status"], left["end_date"], left["user_id"]), ("left", today, self.uid("Carol")))
+        self.assertNotIn("Carol", {p["full_name"] for p in self.structure("Bob")["people"]})
+        chart = {p["user_id"]: p for p in self.ok("Bob", "GET", "/chart")["people"]}
+        self.assertNotIn(self.uid("Carol"), chart)
+        self.assertEqual(chart[self.uid("Bob")]["manager_user_id"], self.uid("Maya"))
+        history = self.ok("Priya", "GET", f"/people/{carol}")["history"]
+        self.assertIn(("leave", today), [(h["kind"], h["effective_date"]) for h in history])
+        rows = self.chart_rows(carol)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["actor_name"], "Admin")
+        self.assertEqual(rows[0]["summary"], f"Carol left the org chart: their login was removed from the workspace; end date set to {today}")
+        marker = self.conn.execute("SELECT 1 FROM custom_setting WHERE workspace_id = %s AND key = %s",
+                                   (self.ws["id"], f"return_tasks:{self.uid('Carol')}")).fetchone()
+        self.assertIsNotNone(marker)                                             # her open tasks go back to the queue
+        self.assertEqual(self.conn.execute("SELECT count(*) AS n FROM custom_audit WHERE workspace_id = %s AND action = 'member_removed'",
+                                           (self.ws["id"],)).fetchone()["n"], 1)
+
+    def test_a_member_who_leaves_the_workspace_leaves_the_chart(self):
+        bob = self.ids("people")["Bob"]
+        self.assertEqual(self.put_out("Bob"), (204, None))
+        self.assertEqual(self.person_now(bob)["status"], "left")
+        self.assertIn("their login left the workspace", self.chart_rows(bob)[0]["summary"])
+
+    def test_the_end_date_is_today_in_the_workspace_s_time_zone(self):
+        bob = self.ids("people")["Bob"]
+        for zone in ("Pacific/Kiritimati", "Pacific/Pago_Pago"):        # UTC+14 and UTC-11: a day apart nearly all day
+            self.conn.execute("UPDATE workspaces SET timezone = %s WHERE id = %s", (zone, self.ws["id"]))
+            # (started a month ago: imported today in UTC, he would not have started yet in Pago Pago)
+            self.conn.execute("UPDATE custom_person SET start_date = current_date - 30, end_date = NULL WHERE id = %s", (bob,))
+            self.conn.execute("UPDATE workspace_members SET is_active = true WHERE workspace_id = %s AND member_id = %s",
+                              (self.ws["id"], self.uid("Bob")))
+            self.put_out("Admin", "Bob")
+            day = self.conn.execute("SELECT (now() AT TIME ZONE %s)::date AS d", (zone,)).fetchone()["d"]
+            self.assertEqual(self.conn.execute("SELECT end_date FROM custom_person WHERE id = %s", (bob,)).fetchone()["end_date"], day, zone)
+
+    def test_the_chart_is_not_changed_when_plane_does_not_remove_the_member(self):
+        carol = self.ids("people")["Carol"]
+        refused = (400, {"error": "User is a part of some projects where they are the only admin, ..."})
+        self.assertEqual(self.put_out("Admin", "Carol", plane_says=refused), refused)
+        self.assertEqual(self.put_out("Admin", "Carol", plane_does=False), (204, None))   # 2xx, yet still a member
+        self.assertEqual(self.person_now(carol)["status"], "active")
+        self.assertEqual(self.chart_rows(carol), [])
+
+    def test_a_login_the_chart_has_not_linked_yet_is_linked_before_it_goes(self):
+        self.user("Nina")
+        self.invite(self.ws, self.email("Nina"))
+        nina = self.person("Nina New", self.email("Nina"))
+        self.join(self.ws, "Nina")                                  # joins, and is removed before anybody reads the chart
+        self.put_out("Admin", "Nina")
+        now = self.person_now(nina["id"])
+        self.assertEqual((now["status"], now["user_id"]), ("left", self.uid("Nina")))
+        self.assertEqual(len(self.links_recorded(nina["id"])), 1)
+
+    def test_what_else_a_leaver_held_in_the_chart_is_let_go(self):
+        s = self.structure()
+        roles, people, today = self.ids("roles", s), self.ids("people", s), core.date.fromisoformat(s["today"])
+        alice = people["Alice"]
+        self.ok("Priya", "PATCH", f"/roles/{roles['Head of Claims']}", {"acting_person_id": alice})
+        later = (today + timedelta(days=10)).isoformat()
+        self.ok("Priya", "PATCH", f"/people/{alice}", {"role_id": roles["Claim Handler"], "effective_date": later})
+        self.put_out("Admin", "Alice")
+        s = self.structure()
+        self.assertIsNone(next(r for r in s["roles"] if r["name"] == "Head of Claims")["acting_person_id"])
+        self.assertEqual(s["pending_changes"], [])
+        self.assertTrue(self.chart_rows(alice)[0]["summary"].endswith("; planned role change cancelled"))
+
+    def test_someone_who_has_not_started_ends_on_their_start_date(self):
+        self.user("Nina")
+        self.join(self.ws, "Nina")
+        start = (core.date.fromisoformat(self.structure()["today"]) + timedelta(days=14)).isoformat()
+        nina = self.person("Nina New", self.email("Nina"), start_date=start)
+        self.assertEqual(self.person_now(nina["id"])["status"], "upcoming")
+        self.put_out("Admin", "Nina")
+        now = self.person_now(nina["id"])
+        self.assertEqual((now["status"], now["start_date"], now["end_date"]), ("left", start, start))
+
+    def test_nothing_to_do_for_a_login_outside_the_chart_or_someone_who_has_left(self):
+        self.put_out("Admin", "Parked")                             # a login nobody in the chart carries
+        self.assertEqual(self.conn.execute("SELECT count(*) AS n FROM custom_audit WHERE workspace_id = %s AND action = 'person_left_workspace'",
+                                           (self.ws["id"],)).fetchone()["n"], 0)
+        s = self.structure()
+        grace, today = self.ids("people", s)["Grace"], core.date.fromisoformat(s["today"])
+        self.ok("Priya", "PATCH", f"/people/{grace}", {"end_date": today.isoformat()})
+        self.put_out("Admin", "Grace")
+        self.assertEqual(self.chart_rows(grace), [])
+        soon = self.ids("people")["Elena"]                          # an end date still to come is brought forward to today
+        self.ok("Priya", "PATCH", f"/people/{soon}", {"end_date": (today + timedelta(days=30)).isoformat()})
+        self.put_out("Admin", "Elena")
+        self.assertEqual(self.person_now(soon)["end_date"], today.isoformat())
+
     # ---- departments ---------------------------------------------------------------------
     def test_rename_split_and_merge(self):
         s = self.structure()
@@ -549,7 +688,6 @@ class OrgChartApi(unittest.TestCase):
         team = self.ok("Carol", "GET", f"/team?department={dept}")
         self.assertTrue(team["detail"])
         self.assertEqual([m["full_name"] for m in team["members"]], ["Carol", "Bob", "Grace"])
-        self.assertEqual({m["clock"] for m in team["members"]}, {"not_in"})
         self.assertEqual({m["open_tasks"] for m in team["members"]}, {0})
         other = self.ok("Elena", "GET", f"/team?department={dept}")     # another department's officer: names only
         self.assertFalse(other["detail"])

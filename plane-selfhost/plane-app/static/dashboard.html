@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard</title>
+  <link rel="stylesheet" href="/apps/lib.css">
+  <style>
+    /* Chart colours. Categorical slots in one fixed order, checked for colour-blind separation on both page
+       surfaces: state groups take slots 1-5 in Plane's order, projects take slots 1-7 in the order they were
+       created (an eighth project and later fold into "Other projects"). Priority is ordered, so it is one blue
+       ramp: darker is more urgent on the light surface, lighter is more urgent on the dark one. */
+    :root {
+      --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2;
+      --other: #9b9a94; --none: #d3d2cb;
+      --o1: #84b9f3; --o2: #338ced; --o3: #1b64be; --o4: #0e3d7e;
+      --grid: #e7e6e1; --base: #c3c2b7;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef;
+        --other: #77766f; --none: #45453f; --o1: #1757ac; --o2: #257de0; --o3: #6aabf1; --o4: #b6d5f8;
+        --grid: #2e2e2c; --base: #4a4a46; }
+    }
+    html[data-theme="light"] {
+      --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2;
+      --other: #9b9a94; --none: #d3d2cb; --o1: #84b9f3; --o2: #338ced; --o3: #1b64be; --o4: #0e3d7e;
+      --grid: #e7e6e1; --base: #c3c2b7;
+    }
+    html[data-theme="dark"] {
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef;
+      --other: #77766f; --none: #45453f; --o1: #1757ac; --o2: #257de0; --o3: #6aabf1; --o4: #b6d5f8;
+      --grid: #2e2e2c; --base: #4a4a46;
+    }
+
+    .board { display: grid; gap: 1rem; transition: opacity 0.2s; }
+    main.loading .board { opacity: 0.6; }
+    .filters { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+    .filters label { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.85rem; color: var(--ink-2); }
+    .filters select { width: auto; max-width: 16rem; }
+    .filters .spacer { flex: 1; }
+    .filters .updated { font-size: 0.82rem; }
+
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: 1rem; }
+    .tile { padding: 1rem 1.25rem; }
+    .tile .label { font-size: 0.875rem; color: var(--ink-2); }
+    .tile .value { font-size: 2rem; font-weight: 600; line-height: 1.15; margin-top: 0.4rem; }
+    .tile .value.good { color: var(--good); }
+    .tile .value.critical { color: var(--critical); }
+    .tile .note { font-size: 0.8rem; color: var(--muted); margin-top: 0.2rem; }
+    button.tile { display: block; width: 100%; text-align: left; font-weight: 400; border-radius: 12px; }
+    button.tile:hover { border-color: var(--accent); }
+
+    /* The dialog a tile opens: the work items behind its number */
+    dialog:has(.item-list) { width: min(60rem, calc(100vw - 2rem)); }
+    .item-list td { font-size: 0.85rem; }
+    .item-list .overdue { color: var(--critical); }
+
+    .grid { display: grid; gap: 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+    .chart-card .head { display: flex; align-items: flex-start; gap: 0.75rem; margin-bottom: 0.75rem; }
+    .chart-card .head > div { flex: 1; min-width: 0; }
+    .chart-card h2, .wide h2 { font-size: 1rem; text-transform: none; letter-spacing: 0; color: var(--ink); margin: 0; }
+    .chart-card h3 { font-size: 0.85rem; color: var(--ink-2); font-weight: 600; margin: 1rem 0 0; }
+    .chart-card h3:first-child { margin-top: 0; }
+    .sub { margin: 0.15rem 0 0; color: var(--ink-2); font-size: 0.85rem; }
+    .chart-card[data-view="table"] .chart-body { display: none; }
+    .chart-card:not([data-view="table"]) .table-body { display: none; }
+    .table-body table { margin-top: 0; }
+    .table-body caption { text-align: left; font-size: 0.85rem; font-weight: 600; color: var(--ink-2); padding: 0.75rem 0 0.25rem; }
+    .empty { margin: 1.5rem 0; text-align: center; }
+
+    /* Legend: a rect key for bars and segments, a short line key for lines */
+    .legend-row { display: flex; flex-wrap: wrap; gap: 0.35rem 1.1rem; margin-top: 0.7rem; font-size: 0.85rem; color: var(--ink-2); }
+    .legend-row > span { display: inline-flex; align-items: center; gap: 0.4rem; }
+    .key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
+    .key.line { width: 14px; height: 2px; border-radius: 1px; }
+
+    /* Tall segmented bar: one whole split into parts, 2px surface gap, share printed inside when it fits */
+    .seg { display: flex; gap: 2px; height: 28px; margin-top: 0.5rem; }
+    .seg > div { min-width: 2px; border-radius: 4px; display: flex; align-items: center; padding: 0 6px; overflow: visible;
+      font-size: 0.78rem; font-weight: 600; white-space: nowrap; cursor: default; outline: none; }
+    .seg > div:hover { filter: brightness(1.08); }
+    .seg > div:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+
+    /* Line chart */
+    svg.lc { display: block; overflow: visible; outline: none; }
+    svg.lc:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+    svg.lc text { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+    svg.lc text.end { font-size: 12px; fill: var(--ink-2); }
+    svg.lc .grid { stroke: var(--grid); stroke-width: 1; }
+    svg.lc .axis { stroke: var(--base); stroke-width: 1; }
+    svg.lc .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    svg.lc .dot { stroke: var(--surface); stroke-width: 2; }
+    svg.lc .cross { stroke: var(--ink-2); stroke-width: 1; }
+
+    /* Horizontal stacked bars: name | bar with the total at its tip */
+    .hbars { display: grid; grid-template-columns: minmax(5rem, 10rem) minmax(0, 1fr); align-items: center; }
+    .hbars .name { font-size: 0.88rem; text-align: right; padding-right: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 32px; }
+    .hbars .track { display: flex; align-items: center; height: 32px; min-width: 0; }
+    .hbars .bar { display: flex; gap: 2px; height: 20px; }
+    .hbars .bar > i { display: block; min-width: 2px; height: 100%; cursor: default; outline: none; }
+    .hbars .bar > i:last-child { border-radius: 0 4px 4px 0; }
+    .hbars .bar > i:hover { filter: brightness(1.08); }
+    .hbars .bar > i:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+    .hbars .total { margin-left: 0.5rem; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+
+    /* Tooltip: values lead, names follow */
+    .tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      padding: 0.5rem 0.7rem; font-size: 0.82rem; box-shadow: 0 6px 20px rgba(0,0,0,0.15); min-width: 8rem; max-width: 18rem; }
+    .tip .t { color: var(--ink-2); margin-bottom: 0.25rem; }
+    .tip .r { display: flex; align-items: center; gap: 0.45rem; }
+    .tip .r b { font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+    .tip .r span { color: var(--ink-2); }
+
+    td .ident { color: var(--muted); font-size: 0.8rem; margin-left: 0.35rem; }
+    td .critical { color: var(--critical); }
+    tr.sum td { font-weight: 600; border-bottom: 0; }
+  </style>
+</head>
+<body>
+  <header class="app">
+    <h1>Dashboard</h1>
+    <span class="secondary" id="who"></span>
+    <nav id="nav" data-here="dashboard"></nav>
+  </header>
+
+  <main id="main">
+    <section class="card center" id="gate">Loading…</section>
+
+    <div class="board hidden" id="board">
+      <div class="filters" role="group" aria-label="Filters">
+        <label>Period <select id="f-period"></select></label>
+        <label>Project <select id="f-project"></select></label>
+        <span class="spacer"></span>
+        <span class="muted updated" id="updated"></span>
+        <button type="button" class="small" id="refresh">Refresh</button>
+      </div>
+      <div class="notice error hidden" id="problems" role="alert"></div>
+
+      <section class="kpis" id="kpis" aria-label="Totals"></section>
+
+      <div class="grid">
+        <section class="card chart-card" id="c-state">
+          <div class="head"><div><h2>Work items by state and priority</h2><p class="sub" id="c-state-sub"></p></div>
+            <button type="button" class="small view">Table</button></div>
+          <div class="chart-body"></div><div class="table-body"></div>
+        </section>
+        <section class="card chart-card" id="c-trend">
+          <div class="head"><div><h2 id="c-trend-title">Completed, by project</h2><p class="sub">Work items moved to a Completed state, counted when they were completed.</p></div>
+            <button type="button" class="small view">Table</button></div>
+          <div class="chart-body"></div><div class="table-body"></div>
+        </section>
+        <section class="card chart-card" id="c-flow">
+          <div class="head"><div><h2 id="c-flow-title">Created and completed</h2><p class="sub">New work items against finished ones.</p></div>
+            <button type="button" class="small view">Table</button></div>
+          <div class="chart-body"></div><div class="table-body"></div>
+        </section>
+        <section class="card chart-card" id="c-people">
+          <div class="head"><div><h2>Workload by assignee</h2><p class="sub" id="c-people-sub"></p></div>
+            <button type="button" class="small view">Table</button></div>
+          <div class="chart-body"></div><div class="table-body"></div>
+        </section>
+      </div>
+
+      <section class="card wide" id="c-projects">
+        <h2>By project</h2>
+        <div id="projects-table"></div>
+      </section>
+      <p class="foot" id="foot"></p>
+    </div>
+  </main>
+
+  <script src="/apps/lib.js"></script>
+  <script>
+    const { $, el, clear, api, asList, state } = App;
+    const DAY = 86400000;
+    // Plane's five state groups, in Plane's order; every state of every project belongs to one.
+    const GROUPS = [
+      { id: 'backlog', label: 'Backlog', color: 'var(--s1)' },
+      { id: 'unstarted', label: 'Unstarted', color: 'var(--s2)' },
+      { id: 'started', label: 'Started', color: 'var(--s3)' },
+      { id: 'completed', label: 'Completed', color: 'var(--s4)' },
+      { id: 'cancelled', label: 'Cancelled', color: 'var(--s5)' },
+    ];
+    const OPEN = new Set(['backlog', 'unstarted', 'started']);
+    const PRIORITIES = [
+      { id: 'urgent', label: 'Urgent', color: 'var(--o4)' },
+      { id: 'high', label: 'High', color: 'var(--o3)' },
+      { id: 'medium', label: 'Medium', color: 'var(--o2)' },
+      { id: 'low', label: 'Low', color: 'var(--o1)' },
+      { id: 'none', label: 'None', color: 'var(--none)' },
+    ];
+    const PERIODS = [
+      { id: 'all', label: 'All time' },
+      { id: '30d', label: 'Last 30 days', days: 30 },
+      { id: '90d', label: 'Last 90 days', days: 90 },
+      { id: '6m', label: 'Last 6 months', months: 6 },
+      { id: '12m', label: 'Last 12 months', months: 12 },
+    ];
+    const PROJECT_SLOTS = 7;   // projects 1-7 (by creation) get a colour each; the rest are "Other projects"
+    const TOP_PEOPLE = 10;     // bars drawn in the workload chart; its table lists everyone
+
+    const nf = new Intl.NumberFormat();
+    const fmt = (n) => nf.format(n);
+    const compact = (n) => (n >= 10000 ? new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n) : nf.format(n));
+    const share = (n, of) => (!of || !n ? '0%' : n / of < 0.01 ? '<1%' : Math.round((n / of) * 100) + '%');
+    const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many}`;
+    const short = (s, max) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
+
+    let data = null;   // {projects, skipped, byId, names, items, problems, loadedAt}
+
+    // ---- Plane reads (the signed-in user's session) ----------------------------------------
+    async function fetchAllIssues(slug, projectId) {
+      let cursor = '1000:0:0', items = [];
+      for (let i = 0; i < 200; i++) {
+        const page = await api(`/api/workspaces/${slug}/projects/${projectId}/issues/?per_page=1000&cursor=${cursor}`);
+        items = items.concat(asList(page));
+        if (!page || !page.next_page_results) break;
+        cursor = page.next_cursor;
+      }
+      return items;
+    }
+    const toItem = (i, project) => ({
+      id: i.id, project: project.id, name: i.name || '(untitled)', seq: i.sequence_id, group: i.state__group, priority: i.priority || 'none',
+      created: new Date(i.created_at), completed: i.completed_at ? new Date(i.completed_at) : null,
+      due: i.target_date || null, assignees: i.assignee_ids || [],
+    });
+
+    async function load() {
+      const slug = state.workspace.slug;
+      $('main').classList.add('loading');
+      try {
+        const [projectList, memberList] = await Promise.all([
+          api(`/api/workspaces/${slug}/projects/`), api(`/api/workspaces/${slug}/members/`)]);
+        // Colour order is creation order, so a project keeps its colour whatever the filters show.
+        const visible = asList(projectList).filter((p) => !p.archived_at)
+          .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.name.localeCompare(b.name));
+        const mine = visible.filter((p) => p.member_role !== null && p.member_role !== undefined);
+        mine.forEach((p, k) => { p.folded = k >= PROJECT_SLOTS; p.color = p.folded ? 'var(--other)' : `var(--s${k + 1})`; });
+        const names = new Map();
+        for (const r of asList(memberList)) {
+          const m = r && typeof r.member === 'object' ? r.member : null;
+          if (!m || m.is_bot) continue;
+          names.set(m.id, [m.first_name, m.last_name].filter(Boolean).join(' ') || m.display_name || 'Unnamed member');
+        }
+        const problems = [];
+        const lists = await Promise.all(mine.map((p) => fetchAllIssues(slug, p.id)
+          .catch((e) => { problems.push(`Could not load the work items of ${p.name}: ${e.message}`); return []; })));
+        const items = [];
+        lists.forEach((list, k) => { for (const i of list) if (!i.archived_at && !i.is_draft) items.push(toItem(i, mine[k])); });
+        data = { projects: mine, skipped: visible.filter((p) => !mine.includes(p)), byId: new Map(mine.map((p) => [p.id, p])),
+                 names, items, problems, loadedAt: new Date() };
+        fillFilters();
+        $('gate').classList.add('hidden');
+        $('board').classList.remove('hidden');
+        render();
+      } catch (e) {
+        if (!data) { $('gate').classList.remove('hidden'); $('gate').textContent = 'Could not load the dashboard: ' + e.message; }
+        else showProblems([...data.problems, 'Could not refresh the dashboard: ' + e.message + '. The figures below are from the last load.']);
+      } finally {
+        $('main').classList.remove('loading');
+      }
+    }
+
+    // ---- filters: period and project, kept in the address ------------------------------------
+    function fillFilters() {
+      const q = new URLSearchParams(location.search);
+      const fp = $('f-period'), fj = $('f-project');
+      App.options(fp, PERIODS.map((p) => ({ value: p.id, label: p.label })), fp.options.length ? fp.value : (q.get('period') || 'all'));
+      if (!fp.value) fp.value = 'all';
+      const byName = [...data.projects].sort((a, b) => a.name.localeCompare(b.name));
+      App.options(fj, [{ value: 'all', label: 'All projects' }, ...byName.map((p) => ({ value: p.id, label: p.name }))],
+                  fj.options.length ? fj.value : (q.get('project') || 'all'));
+      if (!fj.value) fj.value = 'all';
+    }
+    function syncAddress() {
+      const q = new URLSearchParams(location.search);
+      for (const [key, value] of [['period', $('f-period').value], ['project', $('f-project').value]]) {
+        if (value && value !== 'all') q.set(key, value); else q.delete(key);
+      }
+      const s = q.toString();
+      history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash);
+    }
+    function periodStart(p) {
+      if (!p.days && !p.months) return null;
+      const d = App.today();
+      if (p.days) d.setDate(d.getDate() - (p.days - 1)); else d.setMonth(d.getMonth() - p.months);
+      return d;
+    }
+
+    // ---- time buckets: days up to 45 days, weeks (from Monday) up to 30 weeks, months beyond ------
+    function buckets(items, start) {
+      const today = App.today();
+      let from = start ? new Date(start) : new Date(items.reduce((m, i) => Math.min(m, i.created.getTime()), today.getTime()));
+      from.setHours(0, 0, 0, 0);
+      if (today - from < 6 * DAY) from = App.addDays(today, -6);   // at least a week on the axis
+      const span = Math.round((today - from) / DAY) + 1;
+      const unit = span <= 45 ? 'day' : span <= 210 ? 'week' : 'month';
+      const floor = (date) => {
+        const x = new Date(date); x.setHours(0, 0, 0, 0);
+        if (unit === 'week') x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); else if (unit === 'month') x.setDate(1);
+        return x;
+      };
+      const next = (x) => { const y = new Date(x); if (unit === 'day') y.setDate(y.getDate() + 1); else if (unit === 'week') y.setDate(y.getDate() + 7); else y.setMonth(y.getMonth() + 1); return y; };
+      const list = [];
+      for (let d = floor(from); d <= today; d = next(d)) list.push(d);
+      const at = new Map(list.map((d, k) => [d.getTime(), k]));
+      const dayMonth = (d) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+      const full = (d) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+      const labels = list.map((d, k) => unit === 'month'
+        ? d.toLocaleDateString(undefined, k === 0 || d.getMonth() === 0 ? { month: 'short', year: 'numeric' } : { month: 'short' })
+        : dayMonth(d));
+      const long = list.map((d) => unit === 'month' ? d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+        : unit === 'week' ? 'Week of ' + full(d) : d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }));
+      long[long.length - 1] += ' (so far)';   // the last bucket runs to today, so it is not over yet
+      return { unit, list, labels, long, index: (date) => at.get(floor(date).getTime()) };
+    }
+
+    // ---- tooltip -------------------------------------------------------------------------------
+    const tip = el('div', { class: 'tip', role: 'tooltip', hidden: true });
+    document.body.append(tip);
+    function showTip(title, rows, x, y) {
+      clear(tip);
+      if (title) tip.append(el('div', 't', title));
+      for (const r of rows) {
+        const row = el('div', 'r');
+        if (r.color) { const k = el('i', r.shape === 'line' ? 'key line' : 'key'); k.style.background = r.color; row.append(k); }
+        row.append(el('b', null, r.value), el('span', null, r.label));
+        tip.append(row);
+      }
+      tip.hidden = false;
+      const w = tip.offsetWidth, h = tip.offsetHeight;
+      let left = x + 14, top = y + 14;
+      if (left + w > innerWidth - 8) left = x - w - 14;
+      if (top + h > innerHeight - 8) top = y - h - 14;
+      tip.style.left = Math.max(8, left) + 'px'; tip.style.top = Math.max(8, top) + 'px';
+    }
+    const hideTip = () => { tip.hidden = true; };
+    /** Hover and keyboard focus show the same tooltip; content() returns [title, rows]. */
+    function bindTip(node, content) {
+      const show = (ev) => {
+        const r = node.getBoundingClientRect();
+        const pointer = ev.type.startsWith('pointer');
+        const [title, rows] = content();
+        showTip(title, rows, pointer ? ev.clientX : r.left + r.width / 2, pointer ? ev.clientY : r.bottom);
+      };
+      for (const t of ['pointerenter', 'pointermove', 'focus']) node.addEventListener(t, show);
+      for (const t of ['pointerleave', 'blur']) node.addEventListener(t, hideTip);
+    }
+
+    // ---- building blocks -----------------------------------------------------------------------
+    function legend(entries) {
+      const box = el('div', 'legend-row');
+      for (const e of entries) {
+        const k = el('i', e.shape === 'line' ? 'key line' : 'key'); k.style.background = e.color;
+        box.append(el('span', null, k, e.label, e.extra !== undefined ? el('span', 'muted', e.extra) : null));
+      }
+      return box;
+    }
+    function table(head, rows, caption, sumRow) {
+      const t = el('table', null, caption ? el('caption', null, caption) : null);
+      const hr = el('tr'); head.forEach((h, k) => hr.append(el('th', { class: k ? 'num' : null, scope: 'col' }, h)));
+      const body = el('tbody');
+      for (const r of rows.concat(sumRow ? [sumRow] : [])) {
+        const tr = el('tr', r === sumRow ? 'sum' : null);
+        r.forEach((c, k) => tr.append(el('td', { class: k ? 'num' : null }, c)));
+        body.append(tr);
+      }
+      t.append(el('thead', null, hr), body);
+      return el('div', 'scroll-x', t);
+    }
+    // White or near-black inside a coloured fill, whichever contrasts more with it.
+    function inkOn(rgb) {
+      const c = (rgb.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map((v) => { v = v / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+      const L = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      return 1.05 / (L + 0.05) >= (L + 0.05) / 0.0534 ? '#ffffff' : '#0b0b0b';
+    }
+
+    /** One whole split into parts; each part prints its share inside when the share fits. */
+    function segBar(host, parts, total, name) {
+      const bar = el('div', { class: 'seg', role: 'group', 'aria-label': name });
+      for (const p of parts) {
+        if (!p.count) continue;
+        const b = el('div', { tabindex: 0, role: 'img', 'aria-label': `${p.label}: ${plural(p.count, 'work item', 'work items')}, ${share(p.count, total)}` },
+                     el('span', null, share(p.count, total)));
+        b.style.flex = `${p.count} 1 0px`; b.style.background = p.color;
+        bindTip(b, () => [p.label, [{ value: fmt(p.count), label: p.count === 1 ? 'work item' : 'work items', color: p.color },
+                                    { value: share(p.count, total), label: 'of ' + fmt(total) }]]);
+        bar.append(b);
+      }
+      host.append(bar, legend(parts.map((p) => ({ label: p.label, color: p.color, extra: fmt(p.count) }))));
+      requestAnimationFrame(() => {
+        for (const b of bar.children) {
+          const label = b.firstElementChild;
+          if (label.offsetWidth + 12 > b.clientWidth) label.textContent = '';
+          b.style.color = inkOn(getComputedStyle(b).backgroundColor);
+        }
+      });
+    }
+
+    const NS = 'http://www.w3.org/2000/svg';
+    function sv(tag, attrs, text) {
+      const e = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined) e.setAttribute(k, v);
+      if (text !== undefined) e.textContent = text;
+      return e;
+    }
+    function niceScale(maxV) {
+      if (maxV <= 4) return { max: Math.max(1, maxV), step: 1 };
+      const rough = maxV / 4, p = 10 ** Math.floor(Math.log10(rough));
+      const step = Math.max(1, [1, 2, 5, 10].map((m) => m * p).find((s) => s >= rough));
+      return { max: Math.ceil(maxV / step) * step, step };
+    }
+
+    /** Lines over the time buckets: 2px lines, an end dot, a crosshair that snaps to the nearest bucket. */
+    function lineChart(host, { labels, long, series, aria, legendAlways }) {
+      const W = Math.max(260, Math.floor(host.clientWidth)), H = 230, n = labels.length;
+      const direct = series.length >= 2 && series.length <= 4 && W >= 420;
+      const m = { l: 40, r: direct ? 96 : 18, t: 12, b: 28 };
+      const pw = W - m.l - m.r, ph = H - m.t - m.b;
+      const { max, step } = niceScale(Math.max(0, ...series.flatMap((s) => s.values)));
+      const X = (k) => m.l + (n <= 1 ? pw / 2 : (k * pw) / (n - 1));
+      const Y = (v) => m.t + ph - (v / max) * ph;
+      const svg = sv('svg', { class: 'lc', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', tabindex: 0, 'aria-label': aria });
+      for (let v = 0; v <= max; v += step) {
+        svg.append(sv('line', { x1: m.l, x2: m.l + pw, y1: Y(v), y2: Y(v), class: v === 0 ? 'axis' : 'grid' }));
+        svg.append(sv('text', { x: m.l - 8, y: Y(v) + 4, 'text-anchor': 'end' }, fmt(v)));
+      }
+      const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(pw / 72))));
+      for (let k = 0; k < n; k += every) {
+        const anchor = n > 1 && k === n - 1 && !direct ? 'end' : 'middle';
+        svg.append(sv('text', { x: X(k), y: H - 8, 'text-anchor': anchor }, labels[k]));
+      }
+      for (const s of series) {
+        if (n > 1) {
+          const path = sv('path', { class: 'ln', d: s.values.map((v, k) => `${k ? 'L' : 'M'}${X(k).toFixed(1)},${Y(v).toFixed(1)}`).join('') });
+          path.style.stroke = s.color; svg.append(path);
+        }
+        const end = sv('circle', { class: 'dot', cx: X(n - 1), cy: Y(s.values[n - 1]), r: 4 }); end.style.fill = s.color; svg.append(end);
+      }
+      if (direct) {   // name the line ends, unless two of them would collide (the legend still names them)
+        const ends = series.map((s) => ({ s, y: Y(s.values[n - 1]) })).sort((a, b) => a.y - b.y);
+        if (ends.every((e, k) => !k || e.y - ends[k - 1].y >= 14)) {
+          for (const e of ends) svg.append(sv('text', { class: 'end', x: X(n - 1) + 9, y: e.y + 4 }, short(e.s.name, 13)));
+        }
+      }
+      const cross = sv('line', { class: 'cross', y1: m.t, y2: m.t + ph, visibility: 'hidden' });
+      const marks = sv('g', { visibility: 'hidden' });
+      const hit = sv('rect', { x: m.l - 8, y: m.t, width: pw + 16, height: ph, fill: 'transparent' });
+      svg.append(cross, marks, hit);
+      let at = n - 1;
+      const show = (k, cx, cy) => {
+        at = k;
+        cross.setAttribute('x1', X(k)); cross.setAttribute('x2', X(k)); cross.setAttribute('visibility', 'visible');
+        clear(marks);
+        for (const s of series) { const c = sv('circle', { class: 'dot', cx: X(k), cy: Y(s.values[k]), r: 4 }); c.style.fill = s.color; marks.append(c); }
+        marks.setAttribute('visibility', 'visible');
+        showTip(long[k], series.map((s) => ({ value: fmt(s.values[k]), label: s.name, color: s.color, shape: 'line' })), cx, cy);
+      };
+      const hide = () => { cross.setAttribute('visibility', 'hidden'); marks.setAttribute('visibility', 'hidden'); hideTip(); };
+      const scale = () => svg.getBoundingClientRect();
+      hit.addEventListener('pointermove', (ev) => {
+        const r = scale(), px = (ev.clientX - r.left) * (W / r.width);
+        show(n <= 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round(((px - m.l) / pw) * (n - 1)))), ev.clientX, ev.clientY);
+      });
+      hit.addEventListener('pointerleave', hide);
+      const keyShow = (k) => { const r = scale(); show(k, r.left + (X(k) * r.width) / W, r.top + m.t); };
+      svg.addEventListener('focus', () => keyShow(at));
+      svg.addEventListener('blur', hide);
+      svg.addEventListener('keydown', (ev) => {
+        const moves = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: n - 1 };
+        if (!(ev.key in moves)) return;
+        ev.preventDefault();
+        keyShow(Math.max(0, Math.min(n - 1, moves[ev.key])));
+      });
+      host.append(svg);
+      if (series.length >= 2 || legendAlways) host.append(legend(series.map((s) => ({ label: s.name, color: s.color, shape: 'line' }))));
+    }
+
+    /** One bar per row, split by state group, the row's total at the tip. */
+    function stackedBars(host, rows) {
+      const max = Math.max(1, ...rows.map((r) => r.total));
+      const wrap = el('div', 'hbars');
+      for (const r of rows) {
+        wrap.append(el('div', { class: 'name' + (r.key ? '' : ' muted'), title: r.name }, r.name));
+        const bar = el('div', 'bar');
+        bar.style.width = `calc((100% - 3.5rem) * ${r.total / max})`;
+        for (const g of GROUPS) {
+          const n = r.counts[g.id];
+          if (!n) continue;
+          const seg = el('i', { tabindex: 0, role: 'img', 'aria-label': `${r.name}, ${g.label}: ${fmt(n)}` });
+          seg.style.flex = `${n} 1 0px`; seg.style.background = g.color;
+          bindTip(seg, () => [r.name, [{ value: fmt(n), label: g.label, color: g.color }, { value: share(n, r.total), label: 'of ' + fmt(r.total) }]]);
+          bar.append(seg);
+        }
+        wrap.append(el('div', 'track', bar, el('span', 'total', fmt(r.total))));
+      }
+      host.append(wrap, legend(GROUPS.map((g) => ({ label: g.label, color: g.color }))));
+    }
+
+    // ---- counting ------------------------------------------------------------------------------
+    function countBy(items, key, ids) {
+      const c = Object.fromEntries(ids.map((id) => [id, 0]));
+      for (const i of items) if (i[key] in c) c[i[key]]++;
+      return c;
+    }
+    const todayIso = () => App.isoDay(App.today());
+    const overdue = (i, today) => !!i.due && i.due < today && OPEN.has(i.group);
+
+    // ---- the dashboard -------------------------------------------------------------------------
+    function render() {
+      if (!data) return;
+      const period = PERIODS.find((p) => p.id === $('f-period').value) || PERIODS[0];
+      const pid = $('f-project').value || 'all';
+      const start = periodStart(period);
+      const items = data.items.filter((i) => (pid === 'all' || i.project === pid) && (!start || i.created >= start));
+      const projects = pid === 'all' ? data.projects : data.projects.filter((p) => p.id === pid);
+      const empty = !data.projects.length ? 'You are not a member of any project in this workspace, so there are no work items to count.'
+        : !items.length ? (start ? 'No work items were created in this period.' : 'No work items yet.') : null;
+      showProblems(data.problems);
+      renderKpis(items);
+      renderState(items, empty);
+      const b = buckets(items, start);
+      renderTrend(items, b, projects, empty);
+      renderFlow(items, b, empty);
+      renderPeople(items, empty);
+      renderProjects(items, projects);
+      renderFoot();
+      $('updated').textContent = 'Updated ' + App.fmtTime(data.loadedAt.toISOString());
+    }
+    function showProblems(list) {
+      const box = $('problems');
+      box.textContent = list.join(' ');
+      box.classList.toggle('hidden', !list.length);
+    }
+    function parts(card) {
+      const c = $(card);
+      return [clear(c.querySelector('.chart-body')), clear(c.querySelector('.table-body'))];
+    }
+    function emptyInto(body, message) { body.append(el('p', 'empty muted', message)); }
+
+    function renderKpis(items) {
+      const c = countBy(items, 'group', GROUPS.map((g) => g.id)), total = items.length;
+      const today = todayIso();
+      const late = items.filter((i) => overdue(i, today));
+      // [label, value, note, tone, the work items behind the number]
+      const tiles = [
+        ['Total work items', compact(total), c.cancelled ? `${fmt(c.cancelled)} of them cancelled` : 'none cancelled', '', items],
+        ['Pending work items', compact(c.backlog + c.unstarted), `${fmt(c.backlog)} in Backlog, ${fmt(c.unstarted)} Unstarted`, '',
+          items.filter((i) => i.group === 'backlog' || i.group === 'unstarted')],
+        ['In progress work items', compact(c.started), 'in a Started state', '', items.filter((i) => i.group === 'started')],
+        ['Completed work items', compact(c.completed), total ? `${share(c.completed, total)} of all work items` : 'nothing yet', 'good',
+          items.filter((i) => i.group === 'completed')],
+        ['Overdue work items', (late.length ? '⚑ ' : '') + compact(late.length), late.length ? 'due before today and not done' : 'nothing past its due date',
+          late.length ? 'critical' : '', late],
+      ];
+      const box = clear($('kpis'));
+      for (const [label, value, note, tone, list] of tiles) {
+        box.append(el('button', { type: 'button', class: 'card tile', title: 'Show these work items', onclick: () => showItems(label, list) },
+          el('div', 'label', label), el('div', 'value' + (tone ? ' ' + tone : ''), value), el('div', 'note', note)));
+      }
+    }
+
+    /** The dialog a tile opens: every work item its number counts, in the filters' scope, with a link into Plane. */
+    function showItems(label, list) {
+      const slug = state.workspace.slug, today = todayIso();
+      const scope = [$('f-project').selectedOptions[0]?.textContent, $('f-period').selectedOptions[0]?.textContent].filter(Boolean).join(' · ');
+      const groupLabel = Object.fromEntries(GROUPS.map((g) => [g.id, g.label]));
+      const priorityLabel = Object.fromEntries(PRIORITIES.map((p) => [p.id, p.label]));
+      const sorted = [...list].sort((a, b) => {
+        const pa = data.byId.get(a.project), pb = data.byId.get(b.project);
+        return (pa?.name || '').localeCompare(pb?.name || '') || (b.seq || 0) - (a.seq || 0);
+      });
+      const body = el('div', null, el('p', 'muted', `${plural(list.length, 'work item', 'work items')} · ${scope}`));
+      if (!list.length) body.append(el('p', 'empty muted', 'No work items.'));
+      else {
+        const rows = sorted.map((i) => {
+          const p = data.byId.get(i.project);
+          const key = p && i.seq ? `${p.identifier}-${i.seq}` : '';
+          return [
+            el('span', null, key ? el('a', { href: `/${slug}/browse/${key}/` }, key) : null, key ? ' ' : null, i.name),
+            p ? p.name : '',
+            groupLabel[i.group] || i.group || '',
+            priorityLabel[i.priority] || i.priority,
+            i.due ? el('span', { class: overdue(i, today) ? 'overdue' : null }, App.fmtDay(i.due)) : '—',
+            i.assignees.length ? i.assignees.map((a) => data.names.get(a) || 'Former member').join(', ') : 'Unassigned',
+          ];
+        });
+        const t = el('table', 'item-list');
+        const hr = el('tr');
+        for (const h of ['Work item', 'Project', 'State', 'Priority', 'Due', 'Assignees']) hr.append(el('th', { scope: 'col' }, h));
+        const tb = el('tbody');
+        for (const r of rows) { const tr = el('tr'); r.forEach((c) => tr.append(el('td', null, c))); tb.append(tr); }
+        t.append(el('thead', null, hr), tb);
+        body.append(el('div', 'scroll-x', t));
+      }
+      hideTip();
+      App.dialog({ title: label, body });
+    }
+
+    function renderState(items, empty) {
+      const [body, tbl] = parts('c-state');
+      $('c-state-sub').textContent = items.length ? `Shares of ${plural(items.length, 'work item', 'work items')}.` : '';
+      if (empty) { emptyInto(body, empty); emptyInto(tbl, empty); return; }
+      const total = items.length;
+      const byGroup = countBy(items, 'group', GROUPS.map((g) => g.id));
+      const byPriority = countBy(items, 'priority', PRIORITIES.map((p) => p.id));
+      const stateParts = GROUPS.map((g) => ({ label: g.label, color: g.color, count: byGroup[g.id] }));
+      const priorityParts = PRIORITIES.map((p) => ({ label: p.label, color: p.color, count: byPriority[p.id] }));
+      body.append(el('h3', null, 'State'));
+      segBar(body, stateParts, total, 'Work items by state');
+      body.append(el('h3', null, 'Priority'));
+      segBar(body, priorityParts, total, 'Work items by priority');
+      const rows = (list) => list.map((p) => [p.label, fmt(p.count), share(p.count, total)]);
+      tbl.append(table(['State', 'Work items', 'Share'], rows(stateParts), 'State', ['Total', fmt(total), '100%']),
+                 table(['Priority', 'Work items', 'Share'], rows(priorityParts), 'Priority', ['Total', fmt(total), '100%']));
+    }
+
+    function renderTrend(items, b, projects, empty) {
+      const [body, tbl] = parts('c-trend');
+      $('c-trend-title').textContent = `Completed per ${b.unit}, by project`;
+      if (empty) { emptyInto(body, empty); emptyInto(tbl, empty); return; }
+      const inScope = new Set(items.map((i) => i.project));
+      const zeros = () => new Array(b.list.length).fill(0);
+      const series = [], byKey = new Map();
+      for (const p of projects) {
+        if (!inScope.has(p.id)) continue;
+        const key = p.folded ? 'other' : p.id;
+        if (!byKey.has(key)) {
+          const s = { name: p.folded ? 'Other projects' : p.name, color: p.color, values: zeros() };
+          byKey.set(key, s); series.push(s);
+        }
+      }
+      for (const i of items) {
+        if (i.group !== 'completed' || !i.completed) continue;
+        const k = b.index(i.completed);
+        const p = data.byId.get(i.project);
+        if (k === undefined || !p) continue;
+        byKey.get(p.folded ? 'other' : p.id).values[k]++;
+      }
+      const other = series.findIndex((s) => s.name === 'Other projects');
+      if (other >= 0) series.push(series.splice(other, 1)[0]);   // "Other" last in the legend
+      // The legend stays for a single project too: the title does not name it.
+      lineChart(body, { labels: b.labels, long: b.long, series, legendAlways: true, aria: `Work items completed per ${b.unit}, one line per project. The table view lists every value.` });
+      tbl.append(table([b.unit[0].toUpperCase() + b.unit.slice(1), ...series.map((s) => s.name)],
+                       b.list.map((_, k) => [b.long[k], ...series.map((s) => fmt(s.values[k]))])));
+    }
+
+    function renderFlow(items, b, empty) {
+      const [body, tbl] = parts('c-flow');
+      $('c-flow-title').textContent = `Created and completed per ${b.unit}`;
+      if (empty) { emptyInto(body, empty); emptyInto(tbl, empty); return; }
+      const created = new Array(b.list.length).fill(0), done = new Array(b.list.length).fill(0);
+      for (const i of items) {
+        const c = b.index(i.created); if (c !== undefined) created[c]++;
+        if (i.group === 'completed' && i.completed) { const d = b.index(i.completed); if (d !== undefined) done[d]++; }
+      }
+      const series = [{ name: 'Created', color: 'var(--s1)', values: created }, { name: 'Completed', color: 'var(--s4)', values: done }];
+      lineChart(body, { labels: b.labels, long: b.long, series, aria: `Work items created and completed per ${b.unit}. The table view lists every value.` });
+      tbl.append(table([b.unit[0].toUpperCase() + b.unit.slice(1), 'Created', 'Completed'],
+                       b.list.map((_, k) => [b.long[k], fmt(created[k]), fmt(done[k])]),
+                       null, ['Total', fmt(created.reduce((a, v) => a + v, 0)), fmt(done.reduce((a, v) => a + v, 0))]));
+    }
+
+    function renderPeople(items, empty) {
+      const [body, tbl] = parts('c-people');
+      const rows = new Map();
+      const add = (key, name, group) => {
+        if (!rows.has(key)) rows.set(key, { key, name, counts: Object.fromEntries(GROUPS.map((g) => [g.id, 0])), total: 0 });
+        const r = rows.get(key);
+        if (group in r.counts) r.counts[group]++;
+        r.total++;
+      };
+      for (const i of items) {
+        if (!i.assignees.length) add('', 'Unassigned', i.group);
+        else for (const a of i.assignees) add(a, data.names.get(a) || 'Former member', i.group);
+      }
+      const people = [...rows.values()].filter((r) => r.key).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+      const unassigned = rows.get('');
+      $('c-people-sub').textContent = (people.length > TOP_PEOPLE
+        ? `The ${TOP_PEOPLE} people with the most work items, of ${fmt(people.length)}; the table lists everyone.`
+        : 'Each person\'s work items by state.') + ' A work item with two assignees counts for both.';
+      if (empty) { emptyInto(body, empty); emptyInto(tbl, empty); return; }
+      stackedBars(body, people.slice(0, TOP_PEOPLE).concat(unassigned ? [unassigned] : []));
+      tbl.append(table(['Assignee', ...GROUPS.map((g) => g.label), 'Total'],
+                       people.concat(unassigned ? [unassigned] : []).map((r) => [r.name, ...GROUPS.map((g) => fmt(r.counts[g.id])), fmt(r.total)])));
+    }
+
+    function renderProjects(items, projects) {
+      const host = clear($('projects-table'));
+      if (!projects.length) { emptyInto(host, 'You are not a member of any project in this workspace.'); return; }
+      const today = todayIso(), slug = state.workspace.slug;
+      const stats = projects.map((p) => {
+        const mine = items.filter((i) => i.project === p.id);
+        return { p, total: mine.length, c: countBy(mine, 'group', GROUPS.map((g) => g.id)), late: mine.filter((i) => overdue(i, today)).length };
+      }).sort((a, b) => b.total - a.total || a.p.name.localeCompare(b.p.name));
+      const late = (n) => (n ? el('span', { class: 'critical', title: 'Overdue' }, '⚑ ' + fmt(n)) : '0');
+      const rows = stats.map((s) => [
+        el('span', null, el('a', { href: `/${slug}/projects/${s.p.id}/issues/` }, s.p.name), el('span', 'ident', s.p.identifier)),
+        fmt(s.total), fmt(s.c.backlog + s.c.unstarted), fmt(s.c.started), fmt(s.c.completed), fmt(s.c.cancelled), late(s.late)]);
+      const sum = (f) => stats.reduce((a, s) => a + f(s), 0);
+      const total = stats.length > 1 ? ['All projects', fmt(sum((s) => s.total)), fmt(sum((s) => s.c.backlog + s.c.unstarted)), fmt(sum((s) => s.c.started)),
+                                        fmt(sum((s) => s.c.completed)), fmt(sum((s) => s.c.cancelled)), late(sum((s) => s.late))] : null;
+      host.append(table(['Project', 'Total', 'Pending', 'In progress', 'Completed', 'Cancelled', 'Overdue'], rows, null, total));
+    }
+
+    function renderFoot() {
+      const foot = clear($('foot'));
+      foot.append('Source: Plane. The work items of the projects you are a member of, without archived ones; '
+        + 'the period counts work items created in it. Pending is Backlog and Unstarted, in progress is Started, '
+        + 'and overdue is a due date before today on a work item that is not Completed or Cancelled. '
+        + 'Click a total to see the work items it counts.');
+      if (data.skipped.length) {
+        foot.append(` Not counted: ${data.skipped.map((p) => p.name).join(', ')} (you are not a member of ${data.skipped.length === 1 ? 'that project' : 'those projects'}).`);
+      }
+    }
+
+    // ---- start ---------------------------------------------------------------------------------
+    for (const btn of document.querySelectorAll('.chart-card .view')) {
+      btn.addEventListener('click', () => {
+        const card = btn.closest('.chart-card');
+        const asTable = card.dataset.view !== 'table';
+        card.dataset.view = asTable ? 'table' : 'chart';
+        btn.textContent = asTable ? 'Chart' : 'Table';
+        render();
+      });
+    }
+    for (const id of ['f-period', 'f-project']) $(id).addEventListener('change', () => { syncAddress(); render(); });
+    $('refresh').addEventListener('click', load);
+    let lastWidth = 0;
+    new ResizeObserver(() => {
+      const w = $('board').clientWidth;
+      if (w && w !== lastWidth) { lastWidth = w; requestAnimationFrame(render); }
+    }).observe($('board'));
+
+    App.boot({ what: 'the dashboard' }).then((ok) => { if (ok) load(); });
+  </script>
+</body>
+</html>

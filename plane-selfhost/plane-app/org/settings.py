@@ -7,8 +7,6 @@ A key that has no row has its default. Other keys in custom_setting (for example
 are internal markers of the scheduler and are not listed here.
 """
 
-import re
-
 from psycopg.types.json import Jsonb
 
 import audit
@@ -22,23 +20,12 @@ SETTINGS = {
     "open_task_limit": (10, "int", 1, 200, "Open tasks before a warning",
                         "Assigning to someone who already has this many open tasks asks for a confirmation; "
                         "taking a task from the queue is refused at this number."),
-    "shift_flag_hours": (14, "int", 1, 72, "Hours before an open shift is flagged",
-                         "A shift still open after this many hours is flagged to the person and their manager."),
-    "shift_fix_days": (7, "int", 0, 90, "Days a manager may fix a shift",
-                       "A manager can enter the real end time of a shift for this many days after it started."),
-    "long_gap_days": (365, "int", 30, 3650, "Days without a shift that count as a long gap",
-                      "People with no shift for longer than this are listed for their manager."),
     "escalation_days": (2, "int", 0, 60, "Working days overdue before a ticket escalates",
                         "An open ticket this many working days past its deadline goes to the team lead, "
                         "and after the same again to the role above. 0 switches escalation off."),
     "archive_days": (30, "int", 0, 3650, "Days after Done before a ticket is archived",
                      "Done and Cancelled tickets are archived this many days after they closed. 0 = never."),
-    "usual_clock_in": ("09:30", "time", None, None, "Usual clock-in time",
-                       "Someone who is not in by this time (and not on leave) gets a reminder."),
-    "late_clock_out": ("19:00", "time", None, None, "Late clock-out time",
-                       "Someone still clocked in at this time gets a reminder to clock out."),
 }
-TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 def get(conn, workspace_id, key):
@@ -72,9 +59,7 @@ def clean(key, value):
         if value not in low:
             raise ValueError(f"{label}: must be one of {', '.join(low)}")
         return value
-    if not isinstance(value, str) or not TIME_RE.match(value):
-        raise ValueError(f"{label}: a time like 09:30 is needed")
-    return value
+    raise ValueError(f"{label}: this setting cannot be changed")
 
 
 def plural(word):

@@ -44,7 +44,7 @@ except ValueError:
     LIMIT = 1
 LOCK = 7_770_001            # advisory lock: two instance admins creating the first workspace at the same moment
 GOD_MODE_ONLY = ("Workspaces are created by the instance admin in God mode (/god-mode/workspace/create). "
-                 "To work in an existing one, ask one of its admins for an invitation.")
+                 "To work in an existing one, ask the instance admin for an invitation.")
 
 
 def existing(conn):
@@ -61,7 +61,7 @@ def reason(n):
     allowed = "one workspace" if LIMIT == 1 else f"{LIMIT} workspaces"
     has = "it already exists" if LIMIT == 1 and n == 1 else f"it already has {n}"
     return (f"This installation is limited to {allowed} and {has}. Another workspace cannot be created. "
-            "To work in an existing one, ask one of its admins for an invitation.")
+            "To work in an existing one, ask the instance admin for an invitation.")
 
 
 @route("POST", "/workspaces/create", write=True, auth=False)

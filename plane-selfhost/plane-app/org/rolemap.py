@@ -7,14 +7,16 @@ Pure Python on dict rows, no database and no HTTP, so it can be unit-tested on i
 Nothing here looks at a name: every rule reads positions in the tree and the order of levels.
 """
 
-PERMISSIONS = ("can_create_tickets", "can_assign", "can_reassign", "can_edit_chart", "can_fix_shifts")
+PERMISSIONS = ("can_create_tickets", "can_create_projects", "can_assign", "can_reassign", "can_edit_chart")
+PERMISSION_LABELS = {"can_create_tickets": "Create tickets", "can_create_projects": "Create projects", "can_assign": "Assign",
+                     "can_reassign": "Reassign", "can_edit_chart": "Edit chart"}     # as the Permissions grid names them (org.html)
 SCOPES = ("assign_scope", "assign_departments", "visibility_scope")
 ASSIGN_SCOPES = ("own", "named", "any")
 VISIBILITY_SCOPES = ("self", "own", "below", "all")
-ALL_PERMISSIONS = {"can_create_tickets": True, "can_assign": True, "can_reassign": True, "can_edit_chart": True,
-                   "can_fix_shifts": True, "assign_scope": "any", "assign_departments": [], "visibility_scope": "all"}
-NO_PERMISSIONS = {"can_create_tickets": True, "can_assign": False, "can_reassign": False, "can_edit_chart": False,
-                  "can_fix_shifts": False, "assign_scope": "own", "assign_departments": [], "visibility_scope": "self"}
+ALL_PERMISSIONS = {"can_create_tickets": True, "can_create_projects": True, "can_assign": True, "can_reassign": True,
+                   "can_edit_chart": True, "assign_scope": "any", "assign_departments": [], "visibility_scope": "all"}
+NO_PERMISSIONS = {"can_create_tickets": True, "can_create_projects": True, "can_assign": False, "can_reassign": False,
+                  "can_edit_chart": False, "assign_scope": "own", "assign_departments": [], "visibility_scope": "self"}
 
 
 class RuleError(ValueError):
@@ -209,14 +211,15 @@ class Structure:
 
     def auto_permissions(self, role_id):
         """The matrix as the role map alone implies it, used wherever neither the level nor the
-        role sets a value: whoever leads others may assign, reassign and fix shifts in their own
+        role sets a value: whoever leads others may assign and reassign in their own
         department and sees it and everything below; the top of the chart sees and assigns
-        everywhere; editing the chart is never automatic."""
+        everywhere; everybody may create tickets and projects (Plane's own default for a member);
+        editing the chart is never automatic."""
         role = self.roles[role_id]
         leads = self.leads_others(role_id)
         top = leads and role.get("reports_to_role_id") not in self.roles
-        return {"can_create_tickets": True, "can_assign": leads, "can_reassign": leads, "can_edit_chart": False,
-                "can_fix_shifts": leads, "assign_scope": "any" if top else "own", "assign_departments": [],
+        return {"can_create_tickets": True, "can_create_projects": True, "can_assign": leads, "can_reassign": leads, "can_edit_chart": False,
+                "assign_scope": "any" if top else "own", "assign_departments": [],
                 "visibility_scope": "all" if top else ("below" if leads else "self")}
 
     def role_permissions(self, role_id, with_sources=False):

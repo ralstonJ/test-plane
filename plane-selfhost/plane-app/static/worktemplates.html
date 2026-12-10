@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Templates</title>
+<!-- Work item templates of one project (org/templates.py). Opened by apps.js under "Templates" in Plane's
+     project settings, in embed mode: /templates?embed=1&workspace=<slug>&project=<project id>. -->
+<link rel="stylesheet" href="/apps/lib.css">
+<style>
+  .intro { color: var(--ink-2); margin: 0.25rem 0 0; max-width: 52rem; }
+  .head { display: flex; gap: 1rem; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+  .head h1 { font-size: 1.35rem; margin: 0; font-weight: 600; }
+  .tpl { border: 1px solid var(--border); border-radius: 10px; padding: 0.9rem 1.1rem; background: var(--surface); }
+  .tpl + .tpl { margin-top: 0.75rem; }
+  .tpl .top { display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; }
+  .tpl .name { font-weight: 600; font-size: 1rem; }
+  .tpl .acts { margin-left: auto; display: flex; gap: 0.4rem; }
+  .tpl dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1rem; margin: 0.6rem 0 0; font-size: 0.88rem; }
+  .tpl dt { color: var(--muted); } .tpl dd { margin: 0; }
+  .req { color: var(--critical); font-weight: 600; }
+  .frows { display: grid; gap: 0.45rem; margin-top: 0.4rem; }
+  .frow { display: grid; grid-template-columns: minmax(10rem, 2fr) 7.5rem auto minmax(8rem, 2fr) auto; gap: 0.5rem; align-items: center; }
+  .frow label.inline { display: flex; gap: 0.35rem; align-items: center; margin: 0; white-space: nowrap; color: var(--ink); font-size: 0.88rem; }
+  .frow .moves { display: flex; gap: 0.25rem; }
+  .frow-head { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  @media (max-width: 760px) { .frow { grid-template-columns: 1fr 1fr; } }
+  .rte-bar { display: flex; gap: 0.25rem; flex-wrap: wrap; margin-bottom: 0.3rem; }
+  .rte-bar button { padding: 0.15rem 0.5rem; font-size: 0.82rem; font-weight: 600; }
+  .rte { min-height: 7rem; padding: 0.55rem 0.7rem; border-radius: 8px; border: 1px solid var(--border); background: var(--page); color: var(--ink); overflow-wrap: anywhere; }
+  .rte:empty::before { content: attr(data-placeholder); color: var(--muted); }
+  .rte p { margin: 0 0 0.4rem; } .rte h2 { font-size: 1.05rem; margin: 0.4rem 0; } .rte ul, .rte ol { margin: 0.2rem 0 0.4rem; padding-left: 1.3rem; }
+  .checks { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; padding: 0.4rem 0; }
+  .checks label { display: flex; gap: 0.35rem; align-items: center; margin: 0; color: var(--ink); font-size: 0.9rem; }
+  .preview { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; background: var(--page); border: 1px dashed var(--line); border-radius: 8px; padding: 0.55rem 0.75rem; white-space: pre-wrap; color: var(--ink-2); }
+  .section-title { font-weight: 600; margin: 1.2rem 0 0.1rem; }
+  .default-row { display: flex; gap: 0.5rem; align-items: flex-start; margin-top: 0.8rem; }
+  .default-row input { margin-top: 0.25rem; }
+  .default-row label { margin: 0; color: var(--ink); font-size: 0.92rem; }
+</style>
+</head>
+<body>
+<main>
+  <div id="gate" class="card center">Loading templates…</div>
+  <section id="page" class="hidden">
+    <div class="head">
+      <div>
+        <h1 id="title">Templates</h1>
+        <p class="intro" id="intro"></p>
+      </div>
+      <button class="primary" id="add" type="button">Add template</button>
+    </div>
+    <p class="notice" id="msg" role="status"></p>
+    <div id="list"></div>
+    <form id="editor" class="card hidden" novalidate></form>
+  </section>
+</main>
+<script src="/apps/lib.js"></script>
+<script>
+(() => {
+  const { $, el, clear, notice, org, PARAMS } = App;
+  const PROJECT = PARAMS.get('project') || '';
+  const PRIORITIES = [['urgent', 'Urgent'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low'], ['none', 'None']];
+  const S = { data: null, editing: null };
+  const byId = (list, id) => (list || []).find((x) => x.id === id);
+  const names = (list, ids) => (ids || []).map((id) => (byId(list, id) || {}).name).filter(Boolean);
+  // "Leon", "Leon or Ann", "nobody holds it today"; a holder whose login is not in the project is marked so.
+  const holderNames = (r) => r && r.holders.length
+    ? r.holders.map((h) => h.name + (h.in_project ? '' : ' (not in this project)')).join(' or ')
+    : 'nobody holds it today';
+  const when = (iso) => iso ? new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+
+  async function load() {
+    const gate = $('gate');
+    if (!PROJECT) { gate.textContent = 'Open this page from a project\'s settings in Plane (Templates).'; return; }
+    try { S.data = await org('/templates', { query: { project: PROJECT } }); }
+    catch (e) {
+      if (e.status === 401) { clear(gate).append(el('a', { href: '/', target: '_top' }, 'Sign in to Plane'), ' to see the templates.'); return; }
+      gate.textContent = 'Could not load the templates: ' + e.message + (e.status >= 500 ? ' (is the org-api service running?)' : '');
+      return;
+    }
+    gate.classList.add('hidden');
+    $('page').classList.remove('hidden');
+    render();
+  }
+
+  function render() {
+    const d = S.data, p = d.project;
+    document.title = `Templates · ${p.name}`;
+    $('title').textContent = 'Templates';
+    $('intro').textContent = `Work item templates of the ${p.name} project (${p.identifier}): the title, description and properties a new work item starts with, `
+      + 'and fields it must carry, such as a workshop\'s name and address. Plane\'s "Create new work item" form offers them; each field\'s value is written into the description as a "Label: value" line.'
+      + (d.can_edit ? '' : ' Only an admin of the project (or of the workspace) can change them.');
+    $('add').classList.toggle('hidden', !d.can_edit || !!S.editing);
+    const list = clear($('list'));
+    $('editor').classList.toggle('hidden', !S.editing);
+    list.classList.toggle('hidden', !!S.editing);
+    if (S.editing) return;
+    if (!d.templates.length) {
+      list.append(el('div', 'card center muted', 'No templates yet.' + (d.can_edit ? ' Add one to give new work items a starting title, description and properties, and fields they must carry.' : '')));
+      return;
+    }
+    for (const t of d.templates) list.append(card(t));
+  }
+
+  function card(t) {
+    const o = S.data.options;
+    const fields = t.fields.length
+      ? el('span', null, ...t.fields.map((f, i) => [i ? ', ' : '', f.label, f.required ? el('span', { class: 'req', title: 'Required' }, ' *') : '',
+                                                   f.type !== 'text' ? el('span', 'muted', ` (${S.data.field_types[f.type] || f.type}${f.type === 'choice' ? ': ' + f.options.join(' / ') : ''})`) : '']))
+      : el('span', 'muted', 'none');
+    const sets = [];
+    const st = byId(o.states, t.state_id); if (st) sets.push(`State ${st.name}`);
+    if (t.priority) sets.push(`Priority ${(PRIORITIES.find((x) => x[0] === t.priority) || [, t.priority])[1]}`);
+    const lb = names(o.labels, t.label_ids); if (lb.length) sets.push(`Labels ${lb.join(', ')}`);
+    const pp = names(o.people, t.assignee_ids); if (pp.length) sets.push(`Assignees ${pp.join(', ')}`);
+    const roles = t.assignee_roles || [];
+    const rule = roles.length ? roles.map((r) => `the ${r.name} (${holderNames(r)})`).join(' or ') + (t.assignee_required ? ', required' : ', when one is set')
+      : t.assignee_required ? 'required, anyone in the project' : null;
+    const acts = el('div', 'acts');
+    if (S.data.can_edit) {
+      acts.append(el('button', { class: 'small', type: 'button', onclick: () => edit(t) }, 'Edit'),
+                  el('button', { class: 'small danger', type: 'button', onclick: () => remove(t) }, 'Remove'));
+    }
+    return el('div', 'tpl',
+      el('div', 'top', el('span', 'name', t.name), t.is_default ? el('span', { class: 'badge accent', title: 'Picked for every new work item of the project' }, 'Default') : null, acts),
+      t.about ? el('div', 'secondary', t.about) : null,
+      el('dl', null,
+        el('dt', null, 'Fields'), el('dd', null, fields),
+        el('dt', null, 'Title'), el('dd', null, t.title || el('span', 'muted', 'not set')),
+        el('dt', null, 'Sets'), el('dd', null, sets.length ? sets.join(' · ') : el('span', 'muted', 'nothing beyond Plane\'s defaults')),
+        rule ? el('dt', null, 'Assignee') : null, rule ? el('dd', null, rule) : null,
+        el('dt', null, 'Changed'), el('dd', 'muted', `${when(t.updated_at)}${t.updated_by_name ? ' by ' + t.updated_by_name : ''}`)));
+  }
+
+  async function remove(t) {
+    const body = el('p', null, `New work items will no longer offer "${t.name}"`, t.is_default ? ', and the project will have no default template' : '',
+                    '. Work items created from it keep their description as it is.');
+    await App.dialog({ title: `Remove the template "${t.name}"?`, body, actions: [{ label: 'Remove', danger: true, run: async (close) => {
+      await org('/templates/' + t.id, { method: 'DELETE', query: { project: PROJECT } });
+      close(true);
+      notice($('msg'), `Removed "${t.name}".`);
+      await reload();
+    } }] });
+  }
+
+  async function reload() {
+    S.data = await org('/templates', { query: { project: PROJECT } });
+    render();
+  }
+
+  // ---- the editor -------------------------------------------------------------------------
+  function edit(t) {
+    notice($('msg'), '');
+    S.editing = t ? JSON.parse(JSON.stringify(t)) : { id: null, name: '', about: '', is_default: !S.data.templates.length, title: '', description_html: '',
+      state_id: null, priority: null, label_ids: [], assignee_ids: [], assignee_required: false, assignee_role_ids: [], fields: [{ label: '', type: 'text', required: true, options: [] }] };
+    buildEditor();
+    render();
+    const first = $('editor').querySelector('input'); if (first) first.focus();
+  }
+
+  function buildEditor() {
+    const t = S.editing, o = S.data.options, form = clear($('editor'));
+    const name = el('input', { id: 't-name', maxLength: 80, value: t.name, required: true, placeholder: 'Workshop survey', oninput: (e) => { t.name = e.target.value; preview(); } });
+    const about = el('input', { id: 't-about', maxLength: 300, value: t.about || '', placeholder: 'A survey at a repair workshop', oninput: (e) => { t.about = e.target.value; } });
+    const def = el('input', { type: 'checkbox', id: 't-default', checked: !!t.is_default, onchange: (e) => { t.is_default = e.target.checked; } });
+
+    const rows = el('div', 'frows');
+    const drawRows = () => {
+      clear(rows).append(el('div', 'frow frow-head', el('span', null, 'Field name'), el('span', null, 'Type'), el('span', null, 'Required'), el('span', null, 'Options (choice only, comma between)'), el('span')));
+      t.fields.forEach((f, i) => {
+        const type = App.options(el('select', { 'aria-label': `Type of field ${i + 1}`, onchange: (e) => { f.type = e.target.value; drawRows(); preview(); } }),
+                                 Object.entries(S.data.field_types).map(([value, label]) => ({ value, label })), f.type);
+        rows.append(el('div', 'frow',
+          el('input', { value: f.label, maxLength: 60, placeholder: i ? 'Workshop address' : 'Workshop name', 'aria-label': `Name of field ${i + 1}`, oninput: (e) => { f.label = e.target.value; preview(); } }),
+          type,
+          el('label', 'inline', el('input', { type: 'checkbox', checked: !!f.required, onchange: (e) => { f.required = e.target.checked; preview(); } }), 'Required'),
+          f.type === 'choice'
+            ? el('input', { value: (f.options || []).join(', '), placeholder: 'Motor, Property', 'aria-label': `Options of field ${i + 1}`, oninput: (e) => { f.options = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); } })
+            : el('span', 'muted', '—'),
+          el('div', 'moves',
+            el('button', { class: 'small', type: 'button', title: 'Move up', disabled: i === 0, onclick: () => { t.fields.splice(i - 1, 0, t.fields.splice(i, 1)[0]); drawRows(); preview(); } }, '↑'),
+            el('button', { class: 'small', type: 'button', title: 'Move down', disabled: i === t.fields.length - 1, onclick: () => { t.fields.splice(i + 1, 0, t.fields.splice(i, 1)[0]); drawRows(); preview(); } }, '↓'),
+            el('button', { class: 'small danger', type: 'button', title: 'Remove this field', onclick: () => { t.fields.splice(i, 1); drawRows(); preview(); } }, 'Remove'))));
+      });
+      if (!t.fields.length) rows.append(el('div', 'muted', 'No fields: the template only fills the title, description and properties.'));
+    };
+    drawRows();
+
+    const title = el('input', { id: 't-title', maxLength: 255, value: t.title || '', placeholder: 'Survey at {Workshop name}', oninput: (e) => { t.title = e.target.value; } });
+    const rte = el('div', { class: 'rte', contentEditable: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Description',
+                            'data-placeholder': 'What every work item from this template starts with: steps, a checklist, notes…' });
+    rte.innerHTML = t.description_html || '';
+    rte.addEventListener('input', () => { t.description_html = rte.innerHTML; });
+    const cmd = (c, v) => { rte.focus(); document.execCommand(c, false, v); t.description_html = rte.innerHTML; };
+    const bar = el('div', 'rte-bar',
+      el('button', { type: 'button', title: 'Bold', onclick: () => cmd('bold') }, 'B'),
+      el('button', { type: 'button', title: 'Italic', onclick: () => cmd('italic') }, el('i', null, 'I')),
+      el('button', { type: 'button', title: 'Heading', onclick: () => cmd('formatBlock', 'h2') }, 'H'),
+      el('button', { type: 'button', title: 'Paragraph', onclick: () => cmd('formatBlock', 'p') }, '¶'),
+      el('button', { type: 'button', title: 'Bulleted list', onclick: () => cmd('insertUnorderedList') }, '• List'),
+      el('button', { type: 'button', title: 'Numbered list', onclick: () => cmd('insertOrderedList') }, '1. List'),
+      el('button', { type: 'button', title: 'Clear formatting', onclick: () => cmd('removeFormat') }, 'Clear'));
+
+    const state = App.options(el('select', { id: 't-state', onchange: (e) => { t.state_id = e.target.value || null; } }),
+      [{ value: '', label: 'The project\'s default state' }, ...o.states.map((s) => ({ value: s.id, label: s.name + (s.is_default ? ' (default)' : '') }))], t.state_id || '');
+    const prio = App.options(el('select', { id: 't-priority', onchange: (e) => { t.priority = e.target.value || null; } }),
+      [{ value: '', label: 'Not set by the template' }, ...PRIORITIES.map(([value, label]) => ({ value, label }))], t.priority || '');
+    if (S.data.no_priority) { prio.value = ''; prio.disabled = true; t.priority = null; }   // the Surveyor project (SRV): no priority
+    const checks = (list, key, empty) => list.length
+      ? el('div', 'checks', ...list.map((x) => el('label', null, el('input', { type: 'checkbox', checked: t[key].includes(x.id),
+          onchange: (e) => { t[key] = e.target.checked ? [...t[key], x.id] : t[key].filter((y) => y !== x.id); } }), x.name)))
+      : el('div', 'muted', empty);
+
+    t.assignee_role_ids = t.assignee_role_ids || [];
+    const required = el('input', { type: 'checkbox', id: 't-assignee-required', checked: !!t.assignee_required, onchange: (e) => { t.assignee_required = e.target.checked; } });
+    const roles = o.roles || [];
+    const roleSel = App.options(el('select', { id: 't-assignee-role', onchange: (e) => {
+        t.assignee_role_ids = e.target.value ? [e.target.value] : [];
+        if (e.target.value) t.assignee_ids = [];
+        drawWho();
+      } }),
+      [{ value: '', label: 'Anyone in the project' },
+       ...roles.map((r) => ({ value: r.id, label: `The ${r.name}${r.department ? ' (' + r.department + ')' : ''}: ${holderNames(r)}` }))],
+      t.assignee_role_ids[0] || '');
+    const who = el('div');
+    function drawWho() {
+      clear(who);
+      const r = t.assignee_role_ids.length ? byId(roles, t.assignee_role_ids[0]) : null;
+      if (r) {
+        who.append(el('div', 'muted', r.holders.some((h) => h.in_project)
+          ? `The create form assigns ${holderNames(r)}, who holds the role today. When the role changes hands on the org chart, the new holder is assigned.`
+          : `Nobody who can be assigned in this project holds the role today (${holderNames(r)}): fill the role on the org chart, or add its holder to the project, or no work item can be created from this template.`));
+      } else {
+        who.append(el('label', null, 'Assignees'), checks(o.people, 'assignee_ids', 'Nobody in the project can be assigned.'));
+      }
+    }
+    drawWho();
+
+    const pv = el('div', { class: 'preview', id: 't-preview', 'aria-live': 'polite' });
+    function preview() {
+      const lines = [`Template: ${t.name.trim() || '(name)'}`, ...t.fields.filter((f) => f.label.trim()).map((f) => `${f.label.trim()}: ${f.required ? '(required)' : '(optional)'}`)];
+      pv.textContent = lines.join('\n') + '\n…the template\'s description follows';
+    }
+    preview();
+
+    const msg = el('p', { class: 'notice', id: 't-msg', role: 'alert' });
+    const save = el('button', { class: 'primary', type: 'submit' }, t.id ? 'Save changes' : 'Add template');
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      notice(msg, '');
+      const body = { name: t.name, about: t.about, is_default: !!t.is_default, title: t.title, description_html: rte.innerHTML,
+                     state_id: t.state_id, priority: t.priority, label_ids: t.label_ids, assignee_ids: t.assignee_role_ids.length ? [] : t.assignee_ids,
+                     assignee_required: !!t.assignee_required, assignee_role_ids: t.assignee_role_ids,
+                     fields: t.fields.filter((f) => f.label.trim()).map((f) => ({ key: f.key, label: f.label, type: f.type, required: !!f.required, options: f.options || [] })) };
+      save.disabled = true;
+      try {
+        if (t.id) await org('/templates/' + t.id, { method: 'PATCH', body, query: { project: PROJECT } });
+        else await org('/templates', { method: 'POST', body, query: { project: PROJECT } });
+        const nm = t.name.trim();
+        S.editing = null;
+        await reload();
+        notice($('msg'), t.id ? `Saved "${nm}".` : `Added "${nm}". It is offered in the create form of this project now.`);
+      } catch (err) { notice(msg, err.message, true); save.disabled = false; }
+    };
+
+    form.append(
+      el('h2', null, t.id ? `Edit "${t.name}"` : 'New template'),
+      el('div', 'fields', App.field('Name', name), App.field('What it is for (shown in the create form)', about)),
+      el('div', 'default-row', def, el('label', { for: 't-default' }, el('b', null, 'Default for this project'), ' — picked in the create form without asking, and a work item created any other way (quick add, a copy, the API) must still carry its required fields.')),
+      el('div', 'section-title', 'Fields the work item must carry'),
+      el('div', 'muted', 'Asked for in the create form. A required field must be filled before the work item can be saved.'),
+      rows,
+      el('div', 'row-actions', el('button', { class: 'small', type: 'button', onclick: () => { t.fields.push({ label: '', type: 'text', required: true, options: [] }); drawRows(); preview(); } }, 'Add field')),
+      el('label', null, 'The top of the description of a new work item'), pv,
+      el('div', 'section-title', 'What the work item starts with'),
+      App.field('Title', title, 'Write {Field name} to put a field\'s value in the title, e.g. Survey at {Workshop name}.'),
+      el('label', null, 'Description'), bar, rte,
+      el('div', 'fields', App.field('State', state), App.field('Priority', prio, S.data.no_priority ? 'Work items of this project have no priority: it is always None.' : undefined)),
+      el('label', null, 'Labels'), checks(o.labels, 'label_ids', 'The project has no labels.'),
+      el('div', 'section-title', 'Assignee'),
+      el('div', 'default-row', required, el('label', { for: 't-assignee-required' }, el('b', null, 'An assignee is required'), ' — Save in the create form is held back without one, and a work item created any other way (quick add, a copy, the API) is refused.')),
+      App.field('Who may be assigned', roleSel, 'A role of the org chart: whoever holds it when the work item is created is assigned, and nobody else may be.'),
+      who,
+      el('div', 'row-actions', save, el('button', { type: 'button', onclick: () => { S.editing = null; render(); } }, 'Cancel')),
+      msg);
+  }
+
+  $('add').addEventListener('click', () => edit(null));
+  load();
+})();
+</script>
+</body>
+</html>

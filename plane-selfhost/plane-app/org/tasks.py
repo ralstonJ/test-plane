@@ -254,7 +254,7 @@ def meta(ctx):
                          "lead_user_id": (S.department_lead(d["id"]) or {}).get("user_id")} for d in S.departments.values()],
         "people": [{"person_id": p["id"], "user_id": p["user_id"], "name": p["full_name"], "role_name": S.roles[p["role_id"]]["name"],
                     "department_id": S.roles[p["role_id"]]["department_id"], "project_member": p["user_id"] in members,
-                    **{k: (status.get(p["user_id"]) or {}).get(k) for k in ("on_leave", "open_tasks", "clock")}}
+                    "open_tasks": (status.get(p["user_id"]) or {}).get("open_tasks")}
                    for p in sorted(people, key=lambda p: p["full_name"].lower())],
         "me": {"user_id": ctx.user_id, "person_id": sc.me["id"] if sc.me else None, "department_id": sc.own_department,
                "is_admin": ctx.is_admin, "permissions": sc.perms, "visible_department_ids": sc.visible,
@@ -504,9 +504,6 @@ def check_owner(ctx, sc, b, owner_user_id, confirm, current_owner=None, taking=F
             raise ApiError(403, f"Your role may not assign to {sc.S.departments[dept]['name']}; "
                                 "leave the owner empty and the task goes to that team's queue")
     state = avail.for_users(ctx.conn, ctx.ws_id, [owner_user_id], ctx.tz)[owner_user_id]
-    if state["on_leave"]:
-        raise ApiError(409, f"{person['full_name']} is on approved leave today; choose someone else or leave the task in the team queue",
-                       on_leave=True)
     limit, n = open_limit(ctx.conn, ctx.ws_id), state["open_tasks"] or 0
     if owner_user_id != current_owner and n >= limit:
         if taking:
@@ -1033,13 +1030,11 @@ def new_template_key(ctx):
 
 
 def system_owner(conn, ws_id, S, ttype, tz):
-    """Who a task nobody assigned goes to: the lead of the type's default team, unless they are on
-    approved leave today or have no login, in which case it waits in that team's queue."""
+    """Who a task nobody assigned goes to: the lead of the type's default team, unless they have
+    no login, in which case it waits in that team's queue."""
     dept = ttype["default_department_id"] if ttype else None
     lead = S.department_lead(dept) if dept else None
     if not lead or not lead["user_id"]:
-        return None
-    if avail.for_users(conn, ws_id, [lead["user_id"]], tz)[lead["user_id"]]["on_leave"]:
         return None
     return lead["user_id"]
 

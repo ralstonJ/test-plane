@@ -26,8 +26,6 @@ Every SLOW_SECONDS (and at once on POST /org/api/rules/run) the slow pass runs, 
   archive        Done / Cancelled tickets are archived `archive_days` days after they closed; a parent
                  record goes with all its tasks, once the whole record is closed
   recurring      a weekly / monthly task type gets its ticket for the current week / month
-  shifts         a shift open longer than `shift_flag_hours` is flagged to the person and their manager
-  reminders      not clocked in by `usual_clock_in`, still clocked in at `late_clock_out` (Monday to Friday)
   managers       someone whose manager changed in the org chart is told
 
 Everything the scheduler writes to Plane goes through the system user (plane.as_system), so Plane's
@@ -44,14 +42,12 @@ import uuid
 from datetime import timedelta
 
 import audit
-import avail
-import clock
 import notify
 import orgchart
 import plane
 import settings
 import tasks
-from core import ApiError, connect, member_rows, project_by_identifier, route
+from core import ApiError, connect, member_rows, route
 from taskrules import STATUS_LABELS, add_working_days, escalation_step, recurrence_period, status_key, working_days_between
 
 TICK_SECONDS = 15
@@ -454,53 +450,6 @@ class Run:
             n += 1
         return n
 
-    def shifts(self):
-        """A shift still open after `shift_flag_hours` is flagged to the person and their manager."""
-        att = project_by_identifier(self.conn, self.ws["id"], "ATT")
-        if not att:
-            return 0
-        hours = settings.get(self.conn, self.ws["id"], "shift_flag_hours")
-        rows = self.conn.execute(
-            """SELECT i.id, i.created_at, (i.created_at AT TIME ZONE %s)::date AS day,
-                      coalesce((SELECT a.assignee_id FROM issue_assignees a WHERE a.issue_id = i.id AND a.deleted_at IS NULL
-                                 ORDER BY a.created_at LIMIT 1), i.created_by_id) AS user_id
-                 FROM issues i JOIN states s ON s.id = i.state_id
-                WHERE i.project_id = %s AND i.deleted_at IS NULL AND i.archived_at IS NULL AND NOT i.is_draft
-                  AND s."group" = 'started' AND i.completed_at IS NULL AND i.created_at < now() - make_interval(hours => %s)""",
-            (self.tz, att["id"], hours)).fetchall()
-        n = 0
-        for r in rows:
-            person = self.by_user.get(r["user_id"])
-            name = self.names.get(r["user_id"], "Someone")
-            n += self.tell(r["user_id"], "shift_flagged", f"Your shift of {r['day'].isoformat()} is still open",
-                           f"It has been open for more than {hours} hours. Your manager can enter the real end time.",
-                           r["id"], "/clock", dedupe=f"shift:{r['id']}")
-            manager = self.S.manager_of(person) if person else None
-            if manager and manager["user_id"]:
-                n += self.tell(manager["user_id"], "shift_flagged", f"{name}'s shift of {r['day'].isoformat()} is still open",
-                               f"It has been open for more than {hours} hours. You can enter the real end time on the clock page.",
-                               r["id"], "/clock", dedupe=f"shift:{r['id']}")
-        return n
-
-    def reminders(self):
-        """Not clocked in by the usual time; still clocked in late in the day. Monday to Friday, once a day each."""
-        if self.today.weekday() >= 5 or not project_by_identifier(self.conn, self.ws["id"], "ATT"):
-            return 0
-        now = self.conn.execute("SELECT to_char(now() AT TIME ZONE %s, 'HH24:MI') AS t", (self.tz,)).fetchone()["t"]
-        usual, late = settings.get(self.conn, self.ws["id"], "usual_clock_in"), settings.get(self.conn, self.ws["id"], "late_clock_out")
-        if now < usual:
-            return 0
-        state = avail.for_users(self.conn, self.ws["id"], list(self.by_user), self.tz)
-        n = 0
-        for user_id, s in state.items():
-            if s["clock"] == "not_in" and not s["on_leave"] and now < late:
-                n += self.tell(user_id, "clock_reminder", "You have not clocked in yet", f"The usual time is {usual}.", None, "/home",
-                               dedupe=f"clock-in:{self.today}")
-            elif s["clock"] == "in" and now >= late:
-                n += self.tell(user_id, "clock_reminder", "You are still clocked in", f"It is after {late}: clock out when you finish.", None,
-                               "/home", dedupe=f"clock-out:{self.today}")
-        return n
-
     def manager_changes(self):
         """Tell someone when the org chart gives them another manager. The first sight of a person
         only records who their manager is."""
@@ -524,7 +473,7 @@ class Run:
 
     def slow(self):
         out = {}
-        for name in ("due", "escalate", "archive", "recurring", "shifts", "reminders", "manager_changes"):
+        for name in ("due", "escalate", "archive", "recurring", "manager_changes"):
             try:
                 with self.conn.transaction():
                     out[name] = getattr(self, name)()
@@ -552,13 +501,6 @@ def run_now(ctx):
 
 def tick():
     with connect() as conn:
-        try:
-            if clock.reapply_fixes(conn):
-                log.info("put back a fixed clock-out that Plane had overwritten")
-            conn.commit()
-        except Exception:  # noqa: BLE001
-            conn.rollback()
-            log.exception("could not re-apply shift fixes")
         for ws in workspaces(conn):
             try:
                 run = Run(conn, ws)

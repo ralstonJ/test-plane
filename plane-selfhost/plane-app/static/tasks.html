@@ -857,10 +857,6 @@
     }
 
     // ---- Team queue ---------------------------------------------------------------------------
-    function clockCell(m) {
-      if (m.clock === 'in') return ['Clocked in since ' + App.fmtTime(m.clock_since), m.clock_flagged ? el('span', 'badge critical', 'Shift open too long') : null];
-      return { out: 'Clocked out', not_in: 'Not yet in' }[m.clock] || '—';
-    }
     const reassignAll = (m, data) => btn('Reassign all open tickets…', () => bulkDialog(m, data));
     const mayReassignAll = (m, data) => data.can_run_queue && m.user_id && m.open_tasks > 0;
     function membersTable(data) {
@@ -871,13 +867,11 @@
         el('td', { dataset: { label: 'Role' } }, m.role_name || '—'),
         el('td', { dataset: { label: 'Open tasks' } }, m.open_tasks === null || m.open_tasks === undefined ? '—' : [String(m.open_tasks),
           m.open_tasks >= limit ? el('span', 'badge warn', `At the limit of ${limit}`) : null]),
-        el('td', { dataset: { label: 'Clock' } }, clockCell(m)),
-        el('td', { class: m.on_leave ? null : 'none', dataset: { label: 'Leave' } }, m.on_leave ? el('span', 'badge warn', 'On approved leave') : '—'),
         runs ? el('td', mayReassignAll(m, data) ? 'actions' : 'actions none', mayReassignAll(m, data) ? reassignAll(m, data) : null) : null));
       return el('div', 'scroll-x', el('table', 'tasks',
-        el('thead', null, el('tr', null, ['Person', 'Role', 'Open tasks', 'Clock', 'Leave'].map((h) => el('th', { scope: 'col' }, h)),
+        el('thead', null, el('tr', null, ['Person', 'Role', 'Open tasks'].map((h) => el('th', { scope: 'col' }, h)),
           runs ? el('th', { scope: 'col' }, el('span', 'sr', 'Actions')) : null)),
-        el('tbody', null, rows.length ? rows : el('tr', null, el('td', { colSpan: runs ? 6 : 5, class: 'muted' }, 'Nobody is in this team today.')))));
+        el('tbody', null, rows.length ? rows : el('tr', null, el('td', { colSpan: runs ? 4 : 3, class: 'muted' }, 'Nobody is in this team today.')))));
     }
     const takeTask = (t, control) => act(control, () => App.org(`/tasks/${t.id}/take`, { method: 'POST' }), (r) => describe(t, r.task));
     const releaseTask = (t, control) => act(control, () => App.org(`/tasks/${t.id}/release`, { method: 'POST' }),
@@ -1001,12 +995,9 @@
         tasks.some((t) => !boardStatuses().includes(t.status)) ? el('p', 'muted', 'Some tickets are in a status without a column here: choose All under Status to see every column.') : null);
       return tasks.length;
     }
-    /** Today's availability of a team member, for the head of their column. */
+    /** The workload of a team member, for the head of their column: a badge once they are at the open-task limit. */
     function availability(m) {
       const out = [];
-      if (m.on_leave) out.push(el('span', 'badge warn', 'On approved leave'));
-      else if (m.clock === 'in') out.push(el('span', 'badge good', 'Clocked in'), m.clock_flagged ? el('span', 'badge critical', 'Shift open too long') : null);
-      else if (m.clock) out.push(el('span', 'badge', { out: 'Clocked out', not_in: 'Not yet in' }[m.clock] || m.clock));
       if (m.open_tasks >= state.meta.open_limit) out.push(el('span', 'badge warn', `At the limit of ${state.meta.open_limit}`));
       return out;
     }
@@ -1030,7 +1021,7 @@
     function drawTeamBoard(box, data) {
       const runs = data.can_run_queue, tasks = data.tasks, members = data.members;
       const movable = (t) => runs && t.open && !t.is_parent && !t.archived;
-      const owners = [{ value: '', label: 'Nobody (the queue)' }, ...members.filter((m) => m.user_id).map((m) => ({ value: m.user_id, label: m.full_name + (m.on_leave ? ' (on approved leave)' : '') }))];
+      const owners = [{ value: '', label: 'Nobody (the queue)' }, ...members.filter((m) => m.user_id).map((m) => ({ value: m.user_id, label: m.full_name }))];
       const card = (t, extra) => taskCard(t, { status: true, owner: false, drag: movable(t),
         control: movable(t) ? cardSelect(t, 'Owner', owners.some((o) => o.value === (t.owner_user_id || '')) ? owners : [...owners, { value: t.owner_user_id, label: t.owner_name }],
           t.owner_user_id || '', (to, sel) => assignTo(t, to, sel)) : null, actions: extra });
@@ -1448,27 +1439,26 @@
     }
 
     // ---- choosing an owner --------------------------------------------------------------------
-    const personLine = (p) => `${p.name} · ${plural(p.open_tasks || 0, 'open task')}` + (p.open_tasks >= state.meta.open_limit ? ` (at the limit of ${state.meta.open_limit})` : '')
-      + (p.on_leave ? ' · on approved leave' : '');
-    /** May the caller make this person the owner directly (the server's check_owner, without the leave and limit checks)? */
+    const personLine = (p) => `${p.name} · ${plural(p.open_tasks || 0, 'open task')}` + (p.open_tasks >= state.meta.open_limit ? ` (at the limit of ${state.meta.open_limit})` : '');
+    /** May the caller make this person the owner directly (the server's check_owner, without the limit check)? */
     function mayAssignTo(p) {
       if (me().is_admin || p.user_id === me().user_id) return true;
       const allowed = me().assignable_department_ids;
       return !!me().permissions.can_assign && (allowed === null || allowed.includes(p.department_id));
     }
-    /** Fill a <select> with the people the caller may make the owner, grouped by team. People on
-        approved leave are listed but cannot be chosen. `others` = may pick someone other than themselves.
+    /** Fill a <select> with the people the caller may make the owner, grouped by team.
+        `others` = may pick someone other than themselves.
         `anyone` = list every person (the New task form: whom the caller may not assign to gets the ticket in their team queue). */
     function ownerChoices(select, { others, first, skip, team, anyone }) {
       const people = state.meta.people.filter((p) => p.user_id && p.user_id !== skip), self = people.find((p) => p.user_id === me().user_id);
       const allowed = me().is_admin || anyone ? null : me().assignable_department_ids;
       clear(select).append(el('option', { value: '' }, first));
-      if (self) select.append(el('option', { value: self.user_id, disabled: !!self.on_leave }, 'Me: ' + personLine(self)));
+      if (self) select.append(el('option', { value: self.user_id }, 'Me: ' + personLine(self)));
       if (!others && !anyone) return select;
       const depts = deptOptions().filter((d) => allowed === null || allowed.includes(d.value)).sort((a, b) => (b.value === team) - (a.value === team));
       for (const d of depts) {
         const inTeam = people.filter((p) => p.department_id === d.value && p !== self).sort((a, b) => byName(a.name, b.name));
-        if (inTeam.length) select.append(el('optgroup', { label: d.label }, inTeam.map((p) => el('option', { value: p.user_id, disabled: !!p.on_leave && mayAssignTo(p) }, personLine(p)))));
+        if (inTeam.length) select.append(el('optgroup', { label: d.label }, inTeam.map((p) => el('option', { value: p.user_id }, personLine(p)))));
       }
       return select;
     }
@@ -1487,14 +1477,6 @@
         ask(message) { yes = true; warn.textContent = message; warn.classList.remove('hidden'); primaryOf(body).textContent = label + ' anyway'; },
         reset() { yes = false; warn.classList.add('hidden'); const b = primaryOf(body); if (b) b.textContent = label; },
       };
-    }
-    /** After the server said someone is on leave: stop offering them in this dialog too. */
-    function markOnLeave(select) {
-      const o = select.options[select.selectedIndex];
-      if (!o || !o.value) return;
-      if (!o.textContent.includes('on approved leave')) o.textContent += ' · on approved leave';
-      o.disabled = true;
-      select.value = '';
     }
 
     function assignDialog(t) {
@@ -1517,8 +1499,7 @@
         try { r = await patch(t.id, { owner_user_id: who.value, ...(text ? { handover_note: text } : {}), ...(step.confirmed() ? { confirm: true } : {}) }); }
         catch (e) {
           if (e.status === 409 && e.data && e.data.needs_confirm) { step.ask(e.message); return; }
-          if (e.status === 409 && e.data && e.data.on_leave) markOnLeave(who);
-          throw e;                                                               // on leave, over the limit, not allowed: in the server's words
+          throw e;                                                               // over the limit, not allowed: in the server's words
         }
         close(true);
         await refresh(describe(t, r.task, text ? ['the handover note was added as a comment'] : []));
@@ -1551,7 +1532,7 @@
     }
 
     // ---- Reassign all open tickets of one person ------------------------------------------------
-    /* A leaver or someone on long leave: every open ticket they own, to one new owner or back to the
+    /* A leaver, say: every open ticket they own, to one new owner or back to the
        team queues. A dry run lists what would move (and what is skipped: tickets of a queue the caller
        does not run); the checkboxes leave some out (task_ids). */
     function bulkDialog(m) {
@@ -1585,7 +1566,6 @@
             ...(text ? { handover_note: text } : {}), ...(step.confirmed() ? { confirm: true } : {}) } });
         } catch (e) {
           if (e.status === 409 && e.data && e.data.needs_confirm) { step.ask(e.message); return; }
-          if (e.status === 409 && e.data && e.data.on_leave) markOnLeave(who);
           throw e;
         }
         close(true);
@@ -1715,7 +1695,6 @@
         try { res = await App.org('/tasks', { method: 'POST', body: b }); }
         catch (e) {
           if (e.status === 409 && e.data && e.data.needs_confirm) { step.ask(e.message); return; }
-          if (e.status === 409 && e.data && e.data.on_leave) { markOnLeave(owner); sync(); }
           throw e;
         }
         close(true);

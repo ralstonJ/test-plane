@@ -19,6 +19,9 @@ DSN = "host={} port={} dbname={} user={} password={}".format(
     os.environ.get("PGDATABASE") or os.environ.get("POSTGRES_DB", "plane"),
     os.environ.get("POSTGRES_USER", "plane"), os.environ.get("POSTGRES_PASSWORD", "plane"))
 ADMIN_ROLE = 20          # Plane's workspace_members.role for a workspace admin
+# SQL: is {user} (a column or a %s placeholder) an instance admin, the account that set the instance up (/god-mode/)?
+INSTANCE_ADMIN = "EXISTS (SELECT 1 FROM instance_admins ia WHERE ia.user_id = {user} AND ia.deleted_at IS NULL)"
+SETTINGS_LOCKED = "WORKSPACE_SETTINGS_INSTANCE_ADMIN_ONLY"   # error_code of a change only the instance admin may make (wssettings.py)
 UUID_RE = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 
 
@@ -86,6 +89,7 @@ class Ctx:
         self.cookie, self.host, self.headers = cookie, host, headers or {}
         self.raw = raw                      # the body as it came, for a raw route (setup.py)
         self._today = None
+        self._instance_admin = None
 
     @property
     def user_id(self):
@@ -94,6 +98,18 @@ class Ctx:
     @property
     def is_admin(self):
         return self.member_role == ADMIN_ROLE
+
+    @property
+    def is_instance_admin(self):
+        if self._instance_admin is None:
+            self._instance_admin = is_instance_admin(self.conn, self.user_id)
+        return self._instance_admin
+
+    def require_instance_admin(self, what):
+        """The workspace settings are the instance admin's alone (wssettings.py): a change made there by
+        anybody else is refused with "Only the instance admin can <what>." and Plane never sees it."""
+        if not self.is_instance_admin:
+            raise ApiError(403, f"Only the instance admin can {what}.", error_code=SETTINGS_LOCKED)
 
     @property
     def ws_id(self):
@@ -169,6 +185,21 @@ def first_workspace_of(conn, user_id):
         """SELECT w.id, w.slug, w.name FROM workspace_members wm JOIN workspaces w ON w.id = wm.workspace_id
             WHERE wm.member_id = %s AND wm.is_active AND wm.deleted_at IS NULL AND w.deleted_at IS NULL
             ORDER BY wm.created_at LIMIT 1""", (user_id,)).fetchone()
+
+
+def is_instance_admin(conn, user_id):
+    return bool(user_id) and conn.execute(f"SELECT {INSTANCE_ADMIN.format(user='%s')} AS yes", (user_id,)).fetchone()["yes"]
+
+
+def api_key_user(conn, key, workspace_id):
+    """The user a public-API key (X-Api-Key) belongs to, when Plane would accept it for this workspace; else None."""
+    if not key:
+        return None
+    row = conn.execute(
+        """SELECT user_id FROM api_tokens WHERE token = %s AND is_active AND deleted_at IS NULL
+              AND (expired_at IS NULL OR expired_at > now()) AND (workspace_id IS NULL OR workspace_id = %s)""",
+        (key, workspace_id)).fetchone()
+    return row["user_id"] if row else None
 
 
 def membership(conn, workspace_id, user_id):

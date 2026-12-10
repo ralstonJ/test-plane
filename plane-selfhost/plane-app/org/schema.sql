@@ -52,10 +52,10 @@ CREATE TABLE IF NOT EXISTS custom_level (
     name               text NOT NULL,
     rank               integer NOT NULL,
     can_create_tickets boolean,
+    can_create_projects boolean,
     can_assign         boolean,
     can_reassign       boolean,
     can_edit_chart     boolean,
-    can_fix_shifts     boolean,
     assign_scope       text CHECK (assign_scope IN ('own', 'named', 'any')),
     assign_departments uuid[],
     visibility_scope   text CHECK (visibility_scope IN ('self', 'own', 'below', 'all')),
@@ -68,6 +68,9 @@ CREATE INDEX IF NOT EXISTS custom_level_rank_idx ON custom_level (workspace_id, 
 -- 2026-12-08: the pay band of a level (salary_min, salary_max) was removed; an installation that had it loses the columns.
 ALTER TABLE custom_level DROP COLUMN IF EXISTS salary_min;
 ALTER TABLE custom_level DROP COLUMN IF EXISTS salary_max;
+-- 2026-12-10: clock in / out was removed, and with it the "Fix shifts" permission; an installation that had it loses the columns.
+ALTER TABLE custom_level DROP COLUMN IF EXISTS can_fix_shifts;
+ALTER TABLE custom_level ADD COLUMN IF NOT EXISTS can_create_projects boolean;   -- 2026-12-10: "Create projects" (NULL = automatic: yes)
 COMMENT ON TABLE custom_level IS 'Custom (not Plane): the company''s ladder of levels, top (rank 1) to bottom, with the default permissions of each level.';
 
 -- A department is a named unit with one lead role. Which department sits above it is not stored:
@@ -97,10 +100,10 @@ CREATE TABLE IF NOT EXISTS custom_role (
     reports_to_role_id uuid REFERENCES custom_role (id) ON DELETE RESTRICT,
     acting_person_id   uuid,
     can_create_tickets boolean,
+    can_create_projects boolean,
     can_assign         boolean,
     can_reassign       boolean,
     can_edit_chart     boolean,
-    can_fix_shifts     boolean,
     assign_scope       text CHECK (assign_scope IN ('own', 'named', 'any')),
     assign_departments uuid[],
     visibility_scope   text CHECK (visibility_scope IN ('self', 'own', 'below', 'all')),
@@ -111,6 +114,8 @@ CREATE TABLE IF NOT EXISTS custom_role (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS custom_role_name_unique ON custom_role (department_id, lower(name)) WHERE retired_at IS NULL;
 CREATE INDEX IF NOT EXISTS custom_role_reports_idx ON custom_role (workspace_id, reports_to_role_id);
+ALTER TABLE custom_role DROP COLUMN IF EXISTS can_fix_shifts;   -- 2026-12-10, with clock in / out (see custom_level)
+ALTER TABLE custom_role ADD COLUMN IF NOT EXISTS can_create_projects boolean;    -- 2026-12-10 (see custom_level)
 COMMENT ON TABLE custom_role IS 'Custom (not Plane): the role map. Each role reports to one role on a higher level; permission columns override the level.';
 
 -- A person is an employee who holds one role. user_id is their Plane login, empty until it is
@@ -188,13 +193,14 @@ CREATE TABLE IF NOT EXISTS custom_audit (
 );
 -- Wall-clock time, not transaction time: several rows written by one request keep their order.
 ALTER TABLE custom_audit ALTER COLUMN at SET DEFAULT clock_timestamp();
--- The areas 'workspace' and 'project' (planelog.py: Plane's settings pages) came later.
+-- The areas 'workspace' and 'project' (planelog.py: Plane's settings pages) came later. 'shifts' is
+-- no longer written (clock in / out was removed on 2026-12-10) and stays allowed for the rows written before.
 ALTER TABLE custom_audit DROP CONSTRAINT IF EXISTS custom_audit_area_check;
 ALTER TABLE custom_audit ADD CONSTRAINT custom_audit_area_check
     CHECK (area IN ('chart', 'tickets', 'shifts', 'settings', 'workspace', 'project'));
 CREATE INDEX IF NOT EXISTS custom_audit_at_idx ON custom_audit (workspace_id, at DESC);
 CREATE INDEX IF NOT EXISTS custom_audit_entity_idx ON custom_audit (entity_id);
-COMMENT ON TABLE custom_audit IS 'Custom (not Plane): audit trail of chart, shift and settings changes made through org-api, and of what is changed on Plane''s workspace and project settings pages.';
+COMMENT ON TABLE custom_audit IS 'Custom (not Plane): audit trail of chart, ticket and settings changes made through org-api, and of what is changed on Plane''s workspace and project settings pages.';
 
 -- Per-workspace settings (limits and thresholds), one row per key.
 CREATE TABLE IF NOT EXISTS custom_setting (
@@ -282,24 +288,8 @@ CREATE TABLE IF NOT EXISTS custom_processed_activity (
 COMMENT ON TABLE custom_processed_activity IS 'Custom (not Plane): ids of issue_activities rows already handled by the org-api scheduler.';
 
 -- --------------------------------------------------------------------------------------------
--- Clock in / out. A shift itself is a Plane work item in the Attendance project (identifier ATT).
--- A manager's correction of a clock-out is kept here: Plane stamps completed_at with "now" on every
--- change to a completed state, so org-api writes the real end time by SQL and re-applies the
--- latest row of this table whenever Plane has overwritten it.
-CREATE TABLE IF NOT EXISTS custom_shift_fix (
-    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    workspace_id     uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-    issue_id         uuid NOT NULL REFERENCES issues (id) ON DELETE CASCADE,
-    person_user_id   uuid,
-    old_end          timestamptz,
-    new_end          timestamptz NOT NULL,
-    reason           text NOT NULL,
-    fixed_by_user_id uuid,
-    fixed_by_name    text NOT NULL,
-    created_at       timestamptz NOT NULL DEFAULT clock_timestamp()
-);
-CREATE INDEX IF NOT EXISTS custom_shift_fix_issue_idx ON custom_shift_fix (issue_id, created_at DESC);
-COMMENT ON TABLE custom_shift_fix IS 'Custom (not Plane): corrected clock-out times of shifts (ATT work items), with the old value, the reason and who fixed it.';
+-- 2026-12-10: clock in / out was removed. Its table of managers' clock-out corrections goes with it.
+DROP TABLE IF EXISTS custom_shift_fix;
 
 -- --------------------------------------------------------------------------------------------
 -- Views and notifications.
@@ -335,7 +325,7 @@ CREATE TABLE IF NOT EXISTS custom_notification (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS custom_notification_dedupe ON custom_notification (workspace_id, user_id, dedupe_key);
 CREATE INDEX IF NOT EXISTS custom_notification_inbox_idx ON custom_notification (workspace_id, user_id, created_at DESC);
-COMMENT ON TABLE custom_notification IS 'Custom (not Plane): the in-app inbox written by org-api (assigned, reassigned, due tomorrow, overdue, mentioned, done, manager changed, shift flagged, escalation, clock reminders).';
+COMMENT ON TABLE custom_notification IS 'Custom (not Plane): the in-app inbox written by org-api (assigned, reassigned, due tomorrow, overdue, mentioned, done, manager changed, escalation, new in my team''s queue).';
 
 -- How each person wants to be told: in_app, email or both (email is stored, not sent yet), and which kinds are switched off.
 CREATE TABLE IF NOT EXISTS custom_notification_pref (
@@ -356,3 +346,89 @@ CREATE TABLE IF NOT EXISTS custom_manager_snapshot (
     PRIMARY KEY (workspace_id, person_id)
 );
 COMMENT ON TABLE custom_manager_snapshot IS 'Custom (not Plane): each person''s derived manager at the scheduler''s last look, for the "my manager changed" notification.';
+
+-- A work item template of one project (Plane Community Edition has none): what a new work item starts
+-- with, and the fields it must carry. Managed under "Templates" in Plane's project settings
+-- (static/worktemplates.html); applied in Plane's create form by static/apps.js. A field's value is
+-- written into the work item's description as a "Label: value" line, under a "Template: <name>" line,
+-- and org-api refuses a new work item of the project that misses a required one, or whose assignee breaks
+-- the template's assignee rule (templates.py).
+CREATE TABLE IF NOT EXISTS custom_work_item_template (
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id     uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    project_id       uuid NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    name             text NOT NULL,
+    about            text,                              -- what it is for, shown in the picker
+    is_default       boolean NOT NULL DEFAULT false,    -- picked for every new work item of the project
+    title            text,                              -- the title to start with; {Field label} is replaced by that field's value
+    description_html text,                              -- the description to start with (cleaned to a few tags)
+    state_id         uuid,
+    priority         text CHECK (priority IN ('urgent', 'high', 'medium', 'low', 'none')),
+    label_ids        uuid[] NOT NULL DEFAULT '{}',
+    assignee_ids     uuid[] NOT NULL DEFAULT '{}',
+    assignee_required boolean NOT NULL DEFAULT false,   -- a new work item must have an assignee
+    assignee_role_ids uuid[] NOT NULL DEFAULT '{}',     -- custom_role ids: only their holders may be assigned (empty: anyone)
+    fields           jsonb NOT NULL DEFAULT '[]',       -- [{key, label, type: text|number|date|choice, required, options}]
+    created_by       uuid,
+    updated_by       uuid,
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    updated_at       timestamptz NOT NULL DEFAULT now(),
+    deleted_at       timestamptz
+);
+-- Added after the table was first created: who may be assigned to a new work item from the template.
+ALTER TABLE custom_work_item_template ADD COLUMN IF NOT EXISTS assignee_required boolean NOT NULL DEFAULT false;
+ALTER TABLE custom_work_item_template ADD COLUMN IF NOT EXISTS assignee_role_ids uuid[] NOT NULL DEFAULT '{}';
+CREATE UNIQUE INDEX IF NOT EXISTS custom_work_item_template_name_unique ON custom_work_item_template (project_id, lower(name)) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS custom_work_item_template_one_default ON custom_work_item_template (project_id) WHERE is_default AND deleted_at IS NULL;
+COMMENT ON TABLE custom_work_item_template IS 'Custom (not Plane): work item templates of a project (title, description, state, priority, labels, assignees) and the fields a new work item must carry.';
+
+-- --------------------------------------------------------------------------------------------
+-- Notion sync (org/notion.py, org/notionhook.py). The work items themselves are Plane's, in the
+-- Notion Tasks project (identifier NOTION), each with external_source 'notion' and the page id.
+
+-- A Notion database linked to a workspace's project: its pages are kept in step by the webhook.
+-- Made (or moved to another project) by notion-import.sh.
+CREATE TABLE IF NOT EXISTS custom_notion_link (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id   uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    project_id     uuid NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    database_id    uuid,                                -- Notion's database (the page's parent database_id)
+    data_source_id uuid NOT NULL UNIQUE,                -- its data source (the page's parent data_source_id)
+    name           text,                                -- the database's name in Notion, for the status
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE custom_notion_link IS 'Custom (not Plane): a Notion database whose pages the Notion webhook keeps as work items of a project.';
+
+-- The webhook subscription's secret, one row. Notion sends the verification token once, when the
+-- subscription is made; it is taken only while accept_token_until is ahead (notion-webhook.sh start
+-- opens an hour), and every later event is signed with it (X-Notion-Signature).
+CREATE TABLE IF NOT EXISTS custom_notion_webhook (
+    id                 integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    verification_token text,
+    token_received_at  timestamptz,
+    accept_token_until timestamptz,
+    updated_at         timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE custom_notion_webhook IS 'Custom (not Plane): the Notion webhook''s verification token (the key of its signatures) and the window in which a new one is taken.';
+
+-- Every event Notion sent, and what was done with it. Notion retries an event it was not answered
+-- 200 for, with the same id: a second copy is not kept. Events of one page are handled together.
+CREATE TABLE IF NOT EXISTS custom_notion_event (
+    id          uuid PRIMARY KEY,                       -- Notion's event id
+    type        text NOT NULL,                          -- page.created, page.properties_updated, …, plane.work_item_updated
+    page_id     uuid,                                   -- the page it is about (none for other entities)
+    received_at timestamptz NOT NULL DEFAULT now(),
+    attempts    integer NOT NULL DEFAULT 0,
+    next_try_at timestamptz NOT NULL DEFAULT now(),
+    done_at     timestamptz,                            -- handled (or given up on after five tries)
+    result      text,                                   -- "made NOTION-3", "updated …", "deleted …", "sent … to Notion: …", "ignored: …", "failed"
+    error       text                                    -- the reason of the last failed try
+);
+-- Added with the way back to Notion: who made a Notion event (its authors: the integration's bot when the
+-- change came from Plane), and, for a change made in Plane (type plane.work_item_updated), the fields it set.
+ALTER TABLE custom_notion_event ADD COLUMN IF NOT EXISTS authors text[];
+ALTER TABLE custom_notion_event ADD COLUMN IF NOT EXISTS fields text[];
+CREATE INDEX IF NOT EXISTS custom_notion_event_todo_idx ON custom_notion_event (next_try_at) WHERE done_at IS NULL;
+CREATE INDEX IF NOT EXISTS custom_notion_event_received_idx ON custom_notion_event (received_at DESC);
+COMMENT ON TABLE custom_notion_event IS 'Custom (not Plane): the events the Notion webhook received, and the changes made in Plane to send to Notion, and what was done with each.';

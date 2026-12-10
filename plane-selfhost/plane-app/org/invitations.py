@@ -20,7 +20,8 @@ everything else on to Plane as it came, with the caller's session cookie.
 
   GET  /org/api/invitations?workspace=<slug>          the pending invitations with their expiry, for the admin's
                                                       Members settings page (apps.js shows "Expired" / "Expires in N days")
-  POST /org/api/invitations/resend?workspace=<slug>   {"email"}: the "Resend invite" button on that page
+  POST /org/api/invitations/resend?workspace=<slug>   {"email"}: the "Resend invite" button on that page; only the
+                                                      instance admin, whose page it is (wssettings.py)
 
 Plane can invite somebody and withdraw an invitation, but it cannot send one again: inviting an
 address that already has a pending invitation answers "Emails sent successfully" and sends nothing.
@@ -49,7 +50,7 @@ MINE = "/api/users/me/workspaces/invitations/"
 def expired_message(expires_at):
     day = expires_at.astimezone(timezone.utc)
     return (f"This invitation expired on {day.day} {day:%B %Y}. Invitations are valid for {VALID_DAYS} days; "
-            "ask an admin of the workspace to send it again.")
+            "ask the instance admin to send it again.")
 
 
 def caller(ctx):
@@ -130,7 +131,7 @@ def accept_my_invitations(ctx):
     late = expired_among(ctx.conn, uuids(ctx.body.get("invitations")))
     if late:
         raise ApiError(410, f"{'An invitation' if len(late) == 1 else 'Some invitations'} you selected expired. Invitations are valid for "
-                            f"{VALID_DAYS} days; reload the page and ask an admin of that workspace to send it again.",
+                            f"{VALID_DAYS} days; reload the page and ask the instance admin to send it again.",
                        error_code="INVITATION_EXPIRED", expired=sorted(late))
     ids = uuids(ctx.body.get("invitations"))
     spaces = [r["workspace_id"] for r in ctx.conn.execute(
@@ -160,8 +161,7 @@ def pending(ctx):
 @route("POST", "/invitations/resend", write=True)
 def resend_invitation(ctx):
     """{"email": the address of a pending invitation of this workspace}."""
-    if not ctx.is_admin:
-        raise ApiError(403, "Only a workspace admin can send an invitation again")
+    ctx.require_instance_admin("send an invitation again")
     given = as_text(ctx.body.get("email"), "email", required=True)
     email = given.lower()                  # how Plane's page stores it; `given` covers one made through Plane's public API
     # Both lookups are by Plane's own unique indexes: (email, workspace_id) of the live invitations,

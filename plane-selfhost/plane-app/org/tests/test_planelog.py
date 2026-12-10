@@ -83,33 +83,33 @@ class SettingsLog(InvitationCase):
     # ---- workspace settings, General ---------------------------------------------------------
     def test_a_change_to_the_workspace_s_details_is_logged_with_who_made_it(self):
         body = {"name": "Northwind", "organization_size": "11-50"}
-        result, forward, rows = self.call("admin", "PATCH", "/plane/workspace", body=body, plane_does=(
+        result, forward, rows = self.call("root", "PATCH", "/plane/workspace", body=body, plane_does=(
             "UPDATE workspaces SET name = 'Northwind', organization_size = '11-50' WHERE id = %s", (self.ws["id"],)))
         self.assertEqual(result, (200, {"ok": True}))       # Plane's answer, unchanged
         forward.assert_called_once_with("plane.test", "PATCH", self.base, body, COOKIE)
         row = self.one(rows)
         self.assertEqual((row["area"], row["action"], row["entity_id"]), ("workspace", "workspace_changed", self.ws["id"]))
-        self.assertEqual((row["actor_user_id"], row["actor_name"]), (self.users["admin"], "admin"))
+        self.assertEqual((row["actor_user_id"], row["actor_name"]), (self.users["root"], "root"))
         self.assertEqual(row["summary"], f"Workspace settings: name \"test {self.tag}\" → \"Northwind\"; company size (empty) → \"11-50\"")
         self.assertEqual((row["before"]["name"], row["after"]), (f"test {self.tag}", {"name": "Northwind", "organization_size": "11-50"}))
 
     def test_what_plane_refuses_and_what_changes_nothing_is_not_logged(self):
         refused = (403, {"error": "You don't have the required permissions."})
-        result, _, rows = self.call("member", "PATCH", "/plane/workspace", body={"name": "Mine"}, plane_says=refused)
+        result, _, rows = self.call("root", "PATCH", "/plane/workspace", body={"name": "Mine"}, plane_says=refused)
         self.assertEqual((result, rows), (refused, []))
-        result, _, rows = self.call("admin", "PATCH", "/plane/workspace", body={"name": f"test {self.tag}"})
+        result, _, rows = self.call("root", "PATCH", "/plane/workspace", body={"name": f"test {self.tag}"})
         self.assertEqual(rows, [])                          # saved with the same values
 
     def test_a_new_logo_and_a_project_s_cover_picture_are_logged(self):
         asset = uuid.uuid4()
         self.conn.execute("SET CONSTRAINTS ALL DEFERRED")   # the pictures themselves are not made here
-        _, forward, rows = self.call("admin", "PATCH", "/plane/workspace/asset", {"asset": str(asset)}, plane_says=(204, None), plane_does=[
+        _, forward, rows = self.call("root", "PATCH", "/plane/workspace/asset", {"asset": str(asset)}, plane_says=(204, None), plane_does=[
             ("UPDATE workspaces SET logo = 'https://example.invalid/logo.png' WHERE id = %s", (self.ws["id"],)),
             ("UPDATE projects SET cover_image = 'https://example.invalid/cover.png' WHERE id = %s", (self.project,))])
         forward.assert_called_once_with("plane.test", "PATCH", f"/api/assets/v2/workspaces/{self.ws['slug']}/{asset}/", {}, COOKIE)
         self.assertEqual([(r["area"], r["summary"]) for r in rows], [
             ("workspace", "Workspace settings: logo added"), ("project", f"Project {self.key} \"Claims\": cover image added")])
-        _, forward, rows = self.call("admin", "DELETE", "/plane/workspace/asset", {"asset": str(asset)}, plane_says=(204, None), plane_does=(
+        _, forward, rows = self.call("root", "DELETE", "/plane/workspace/asset", {"asset": str(asset)}, plane_says=(204, None), plane_does=(
             "UPDATE workspaces SET logo = '' WHERE id = %s", (self.ws["id"],)))
         self.assertIsNone(forward.call_args.args[3])        # a DELETE carries no body
         self.assertEqual(self.one(rows)["summary"], "Workspace settings: logo removed")
@@ -120,7 +120,7 @@ class SettingsLog(InvitationCase):
         body = {"emails": [{"email": emails[0], "role": MEMBER}, {"email": emails[1], "role": GUEST}]}
         self.invite(emails[1], GUEST)                       # already invited: Plane writes nothing for it
         ada = uuid.uuid4()
-        result, forward, rows = self.call("admin", "POST", "/plane/invitations", body=body, plane_does=(
+        result, forward, rows = self.call("root", "POST", "/plane/invitations", body=body, plane_does=(
             """INSERT INTO workspace_member_invites (id, email, accepted, token, role, workspace_id, created_at, updated_at)
                VALUES (%s, %s, false, 't', 15, %s, now(), now())""", (ada, emails[0], self.ws["id"])))
         forward.assert_called_once_with("plane.test", "POST", self.base + "invitations/", body, COOKIE)
@@ -132,25 +132,25 @@ class SettingsLog(InvitationCase):
         email = f"ada.{self.tag}@example.invalid"
         invitation = self.invite(email, MEMBER)
         query = {"invitation": str(invitation)}
-        _, forward, rows = self.call("admin", "PATCH", "/plane/invitations/one", query, {"role": ADMIN}, plane_does=(
+        _, forward, rows = self.call("root", "PATCH", "/plane/invitations/one", query, {"role": ADMIN}, plane_does=(
             "UPDATE workspace_member_invites SET role = 20 WHERE id = %s", (invitation,)))
         forward.assert_called_once_with("plane.test", "PATCH", f"{self.base}invitations/{invitation}/", {"role": ADMIN}, COOKIE)
         self.assertEqual(self.one(rows)["summary"], f"Changed the invitation of {email} from Member to Admin")
-        _, _, rows = self.call("admin", "DELETE", "/plane/invitations/one", query, plane_says=(204, None), plane_does=(
+        _, _, rows = self.call("root", "DELETE", "/plane/invitations/one", query, plane_says=(204, None), plane_does=(
             "UPDATE workspace_member_invites SET deleted_at = now() WHERE id = %s", (invitation,)))
         row = self.one(rows)
         self.assertEqual((row["action"], row["summary"]), ("invitation_removed", f"Removed the invitation of {email} (Admin)"))
-        result, _, _ = self.call("admin", "DELETE", "/plane/invitations/one", {"invitation": "x"})
+        result, _, _ = self.call("root", "DELETE", "/plane/invitations/one", {"invitation": "x"})
         self.assertEqual((result.code, result.message), (400, "invitation must be a UUID"))
 
     def test_a_role_change_a_removal_and_leaving_are_logged(self):
-        _, _, rows = self.call("admin", "PATCH", "/members/role", {"member": str(self.rows["member"])}, {"role": ADMIN}, plane_does=(
+        _, _, rows = self.call("root", "PATCH", "/members/role", {"member": str(self.rows["member"])}, {"role": ADMIN}, plane_does=(
             "UPDATE workspace_members SET role = 20 WHERE id = %s", (self.rows["member"],)))
         row = self.one(rows)
-        self.assertEqual((row["action"], row["entity_id"], row["actor_name"]), ("member_role_changed", self.users["member"], "admin"))
+        self.assertEqual((row["action"], row["entity_id"], row["actor_name"]), ("member_role_changed", self.users["member"], "root"))
         self.assertEqual((row["summary"], row["before"], row["after"]),
                          ("Changed the workspace role of member from Member to Admin", {"role": "Member"}, {"role": "Admin"}))
-        _, _, rows = self.call("admin", "DELETE", "/members/remove", {"member": str(self.rows["member"])}, plane_says=(204, None), plane_does=(
+        _, _, rows = self.call("root", "DELETE", "/members/remove", {"member": str(self.rows["member"])}, plane_says=(204, None), plane_does=(
             "UPDATE workspace_members SET is_active = false WHERE id = %s", (self.rows["member"],)))
         self.assertEqual(self.one(rows)["summary"], "Removed member from the workspace (was Admin)")
         _, _, rows = self.call("admin", "POST", "/members/leave", plane_says=(204, None), plane_does=(
@@ -257,3 +257,95 @@ class SettingsLog(InvitationCase):
             self.conn.execute("INSERT INTO custom_audit (workspace_id, actor_name, area, action, entity_type, summary) "
                               "VALUES (%s, 'x', %s, 'a', 'e', 's')", (self.ws["id"], area))
         self.assertEqual(sorted(r["area"] for r in self.logged()), ["project", "workspace"])
+
+
+class ProjectCreate(InvitationCase):
+    """Creating a project, by the web app and the public API: the org chart's "Create projects" set to No for a level (or a
+    role) keeps its holders from it. member holds a role of that level, lead a role above it, admin (a workspace admin) a
+    role of that level too, and may all the same."""
+
+    NO = ('Project not created: your role, Surveyor (Staff), may not create projects. On the org chart, "Create projects" '
+          'is set to No for its level, Staff (Structure → Permissions); HR or a workspace admin can change it.')
+    BODY = {"name": "Motor claims", "identifier": "MOTOR", "network": 2}
+
+    def setUp(self):
+        super().setUp()
+        self.user("lead")
+        self.join("lead", MEMBER)
+        doc = {"version": 1, "levels": [{"name": "Head"}, {"name": "Staff", "permissions": {"can_create_projects": False}}],
+               "departments": [{"name": "Claims", "lead_role": "Head of Claims"}],
+               "roles": [{"name": "Head of Claims", "department": "Claims", "level": "Head", "reports_to": None},
+                         {"name": "Surveyor", "department": "Claims", "level": "Staff", "reports_to": "Head of Claims"},
+                         {"name": "Clerk", "department": "Claims", "level": "Staff", "reports_to": "Head of Claims"}],
+               "people": [{"full_name": "Lee Lead", "email": f"lead.{self.tag}@example.invalid", "role": "Head of Claims"},
+                          {"full_name": "Sam Survey", "email": f"member.{self.tag}@example.invalid", "role": "Surveyor"},
+                          {"full_name": "Ada Admin", "email": f"admin.{self.tag}@example.invalid", "role": "Clerk"}]}
+        handler, ctx = self.ctx_for("root", "POST", "/structure/import", {}, {"structure": doc})
+        handler(ctx)
+
+    def create(self, who):
+        handler, ctx = self.ctx_for(who, "POST", "/plane/projects", {}, dict(self.BODY))
+        with mock.patch.object(planelog.plane, "forward", return_value=(201, {"id": "new-project"})) as forward:
+            try:
+                return handler(ctx), forward
+            except ApiError as exc:
+                return exc, forward
+
+    def create_api(self, key):
+        for m, regex, handler, flags in core.ROUTES:
+            if m == "POST" and regex.match("/org/api/plane/projects/api"):
+                break
+        self.assertIs(flags["auth"], False)                 # an API client has a key, not a session
+        ctx = Ctx(self.conn, None, None, None, {"workspace": self.ws["slug"]}, dict(self.BODY), {},
+                  headers={"X-Api-Key": key} if key else {}, host="plane.test")
+        with mock.patch.object(planelog.plane, "forward", return_value=(201, {"id": "new-project"})) as forward:
+            try:
+                return handler(ctx), forward
+            except ApiError as exc:
+                return exc, forward
+
+    def key_of(self, who):
+        key = "plane_api_" + uuid.uuid4().hex
+        self.conn.execute(
+            """INSERT INTO api_tokens (id, token, label, user_type, user_id, workspace_id, description, is_active, created_at, updated_at)
+               VALUES (%s, %s, 'test', 0, %s, %s, '', true, now(), now())""", (uuid.uuid4(), key, self.users[who], self.ws["id"]))
+        return key
+
+    def test_a_role_of_that_level_is_refused_and_plane_never_sees_it(self):
+        result, forward = self.create("member")
+        self.assertIsInstance(result, ApiError)
+        self.assertEqual((result.code, result.message, result.extra), (403, self.NO, {"error_code": "ROLE_MAY_NOT_CREATE_PROJECT"}))
+        forward.assert_not_called()
+
+    def test_a_role_above_it_and_a_workspace_admin_go_on_to_plane_as_they_came(self):
+        for who in ("lead", "admin", "root"):
+            result, forward = self.create(who)
+            self.assertEqual(result, (201, {"id": "new-project"}), who)
+            forward.assert_called_once_with("plane.test", "POST", f"/api/workspaces/{self.ws['slug']}/projects/", self.BODY, COOKIE)
+
+    def test_the_role_s_own_value_wins_and_the_sentence_says_so(self):
+        self.conn.execute("UPDATE custom_role SET can_create_projects = true WHERE workspace_id = %s AND name = 'Surveyor'", (self.ws["id"],))
+        self.assertEqual(self.create("member")[0], (201, {"id": "new-project"}))
+        self.conn.execute("UPDATE custom_level SET can_create_projects = NULL WHERE workspace_id = %s", (self.ws["id"],))
+        self.conn.execute("UPDATE custom_role SET can_create_projects = false WHERE workspace_id = %s AND name = 'Surveyor'", (self.ws["id"],))
+        result, _ = self.create("member")
+        self.assertIn('"Create projects" is set to No for the role (Structure → Permissions)', result.message)
+
+    def test_create_tickets_and_create_projects_are_apart(self):
+        handler, ctx = self.ctx_for("member", "GET", "/can-create", {})
+        told = handler(ctx)
+        self.assertEqual(told["work_items"], {"can_create": True, "reason": None})
+        self.assertEqual(told["projects"], {"can_create": False, "reason": "Your role, Surveyor (Staff), may not create projects." + self.NO.split("projects.", 1)[1]})
+        handler, ctx = self.ctx_for("lead", "GET", "/can-create", {})
+        self.assertTrue(handler(ctx)["projects"]["can_create"])
+
+    def test_the_public_api_holds_a_member_s_key_to_it_and_hands_anything_else_on(self):
+        result, forward = self.create_api(self.key_of("member"))
+        self.assertEqual((result.code, result.message), (403, self.NO))
+        forward.assert_not_called()
+        for key in (self.key_of("lead"), self.key_of("admin"), "not-a-key", None):
+            result, forward = self.create_api(key)
+            self.assertEqual(result, (201, {"id": "new-project"}), key)
+            forward.assert_called_once_with("plane.test", "POST", f"/api/v1/workspaces/{self.ws['slug']}/projects/", self.BODY,
+                                            {"X-Api-Key": key} if key else {})
+

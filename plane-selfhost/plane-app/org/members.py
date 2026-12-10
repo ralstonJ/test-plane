@@ -9,12 +9,20 @@ member the instance admin can leave it. The company rules:
   - an instance admin cannot be removed from a workspace;
   - an instance admin cannot leave a workspace.
 
-Every other member is as Plane has it: another workspace admin can leave and can be removed.
+And since the workspace settings are the instance admin's alone (wssettings.py), changing a member's
+role and removing a member are refused for anybody else, workspace admins included ("Only the
+instance admin can change a member's role." / "... remove a member from the workspace.", 403,
+WORKSPACE_SETTINGS_INSTANCE_ADMIN_ONLY). An instance admin's own place is checked first, so that
+reason is the one given when it applies. Leaving stays open to every member but the instance admin.
 Plane has no setting for any of this, so the proxy (Caddyfile) sends Plane's three requests here
 instead of to Plane. This module checks them and then hands the request on to Plane as it came, so
 Plane still decides everything else (who may change roles or remove members at all, the last admin
 of a workspace, the only admin of a project, its own messages). A change Plane makes is written to
 the audit log (planelog.py).
+
+A member who is removed or leaves is out of the org chart too: once Plane has done it, the person
+their login is linked to leaves the chart that day (orgchart.login_left_workspace: end date today,
+open tasks back to the team queue, one audit row in the area "chart"). Plane's answer is not changed.
 
   PATCH  /org/api/members/role?workspace=<slug>&member=<id>     was PATCH  /api/workspaces/<slug>/members/<id>/
                                                                 (the role select on Plane's Members settings page)
@@ -31,14 +39,15 @@ that is deactivated altogether are not looked at here: they stay Plane's.
 
 from urllib.parse import quote
 
+import core
+import orgchart
 import plane
 import planelog
-from core import ApiError, as_uuid, route
+from core import INSTANCE_ADMIN, ApiError, as_uuid, route
 
 ROLE_LOCKED = "This member is the instance admin. The instance admin's role in a workspace cannot be changed."
 REMOVE_LOCKED = "This member is the instance admin. The instance admin cannot be removed from a workspace."
 LEAVE_LOCKED = "You are the instance admin. The instance admin cannot leave a workspace."
-INSTANCE_ADMIN = "EXISTS (SELECT 1 FROM instance_admins ia WHERE ia.user_id = {user} AND ia.deleted_at IS NULL)"
 
 
 def target_member(ctx):
@@ -51,13 +60,26 @@ def target_member(ctx):
              WHERE wm.id = %s AND wm.workspace_id = %s AND wm.deleted_at IS NULL""", (member_id, ctx.ws_id)).fetchone()
 
 
-def hand_on(ctx, method, path, body=None):
-    """To Plane as it came; what it changes in the workspace's members goes to the audit log (planelog.py)."""
+def hand_on(ctx, method, path, body=None, leaving=None, how=None):
+    """To Plane as it came; what it changes in the workspace's members goes to the audit log (planelog.py).
+    `leaving` is the login the request puts out of the workspace: when Plane has done it, the person
+    linked to that login leaves the org chart today (orgchart.login_left_workspace)."""
     sid = plane.session_cookie(ctx.cookie)
     if not sid:
         raise ApiError(401, "Your Plane session has ended; sign in again")
     target = f"/api/workspaces/{quote(ctx.ws['slug'], safe='')}/members/{path}/"
-    return planelog.workspace(ctx, ctx.ws_id, lambda: plane.forward(ctx.host, method, target, body, {"Cookie": f"session-id={sid}"}))
+    # The chart is read while the login is still a member, so a login that joined with a person's
+    # email is linked to them (orgchart.link_logins) before it goes. Plane's request carries no
+    # ?tz= as the company pages do: "today" is the workspace's day, as for the scheduler (rules.py).
+    chart = None
+    if leaving:
+        if not ctx.query.get("tz"):
+            ctx.query["tz"] = ctx.conn.execute("SELECT timezone FROM workspaces WHERE id = %s", (ctx.ws_id,)).fetchone()["timezone"] or ""
+        chart = orgchart.structure_of(ctx)
+    status, payload = planelog.workspace(ctx, ctx.ws_id, lambda: plane.forward(ctx.host, method, target, body, {"Cookie": f"session-id={sid}"}))
+    if leaving and planelog.ok(status) and not core.membership(ctx.conn, ctx.ws_id, leaving):
+        orgchart.login_left_workspace(ctx, chart, leaving, how)
+    return status, payload
 
 
 @route("PATCH", "/members/role", write=True)
@@ -69,26 +91,29 @@ def change_role(ctx):
     # that does not exist is Plane's 404.)
     if target and target["instance_admin"] and target["member_id"] != ctx.user_id:
         raise ApiError(400, ROLE_LOCKED, error_code="INSTANCE_ADMIN_ROLE_LOCKED")
+    ctx.require_instance_admin("change a member's role")
     return hand_on(ctx, "PATCH", member_id, ctx.body)
 
 
 @route("DELETE", "/members/remove", write=True)
 def remove(ctx):
-    """One member of the workspace is put out of it by somebody else."""
+    """One member of the workspace is put out of it by somebody else; they leave the org chart too."""
     member_id, target = target_member(ctx)
     # (Their own membership is Plane's to refuse: "You cannot remove yourself from the workspace.
     # Please use leave workspace"; leaving is refused below.)
     if target and target["instance_admin"] and target["member_id"] != ctx.user_id:
         raise ApiError(400, REMOVE_LOCKED, error_code="INSTANCE_ADMIN_CANNOT_BE_REMOVED")
-    return hand_on(ctx, "DELETE", member_id)
+    ctx.require_instance_admin("remove a member from the workspace")
+    leaving = target["member_id"] if target and target["member_id"] != ctx.user_id else None
+    return hand_on(ctx, "DELETE", member_id, leaving=leaving, how="removed")
 
 
 @route("POST", "/members/leave", write=True)
 def leave(ctx):
-    """The caller leaves the workspace."""
+    """The caller leaves the workspace, and so the org chart."""
     if ctx.conn.execute(f"SELECT {INSTANCE_ADMIN.format(user='%s')} AS yes", (ctx.user_id,)).fetchone()["yes"]:
         raise ApiError(400, LEAVE_LOCKED, error_code="INSTANCE_ADMIN_CANNOT_LEAVE")
-    return hand_on(ctx, "POST", "leave", ctx.body or None)
+    return hand_on(ctx, "POST", "leave", ctx.body or None, leaving=ctx.user_id, how="left")
 
 
 @route("GET", "/members/protected")

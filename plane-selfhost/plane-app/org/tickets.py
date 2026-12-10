@@ -29,7 +29,7 @@ from taskrules import OPEN_STATUSES
 
 @route("POST", "/tasks/bulk-reassign", write=True)
 def bulk_reassign(ctx):
-    """All open tickets of a leaver, or of someone on long leave, to one new owner or back to their
+    """All open tickets of one person (a leaver, say) to one new owner or back to their
     team queues. Only tickets of teams whose queue the caller runs are moved; the rest are listed
     as skipped with the reason."""
     b, sc, body = tasks.require_board(ctx), tasks.Scope(ctx), ctx.body
@@ -63,8 +63,6 @@ def bulk_reassign(ctx):
         if not ctx.is_admin and sc.assignable is not None and target_dept not in sc.assignable:
             raise ApiError(403, f"Your role may not assign to {sc.S.departments[target_dept]['name']}")
         state = avail.for_users(ctx.conn, ctx.ws_id, [target], ctx.tz)[target]
-        if state["on_leave"]:
-            raise ApiError(409, f"{person['full_name']} is on approved leave today; choose someone else or the queue", on_leave=True)
         limit, after = tasks.open_limit(ctx.conn, ctx.ws_id), (state["open_tasks"] or 0) + len(movable)
         if movable and after > limit and body.get("confirm") is not True and body.get("dry_run") is not True:
             raise ApiError(409, f"{person['full_name']} would have {after} open tasks (the limit is {limit}). Reassign anyway?",

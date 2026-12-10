@@ -80,17 +80,17 @@ def refusal(conn, email, who=None):
         day = row["expired_at"]
         return ("INVITATION_EXPIRED",
                 f"The invitation for {email} expired on {day.day} {day:%B %Y}. Invitations are valid for "
-                f"{invitations.VALID_DAYS} days; ask an admin of the workspace to send it again.")
+                f"{invitations.VALID_DAYS} days; ask the instance admin to send it again.")
     if who and who["removed"]:
         return ("NOT_A_MEMBER_ANY_MORE",
-                f"{email} is no longer a member of the workspace. To come back, ask one of its admins to invite this address again.")
+                f"{email} is no longer a member of the workspace. To come back, ask the instance admin to invite this address again.")
     if who:
         return ("NOT_A_MEMBER",
                 f"{email} has an account, but it is not a member of the workspace and has not been invited. "
-                "Ask an admin of the workspace to invite this address.")
+                "Ask the instance admin to invite this address.")
     return ("INVITATION_REQUIRED",
             f"{email} has not been invited. New accounts are created by invitation only: "
-            "ask an admin of the workspace to invite this address, then sign up with it.")
+            "ask the instance admin to invite this address, then sign up with it.")
 
 
 def codes_only(conn):

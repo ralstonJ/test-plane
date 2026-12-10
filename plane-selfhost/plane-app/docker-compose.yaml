@@ -268,6 +268,9 @@ services:
         published: ${LISTEN_HTTPS_PORT:-443}
         protocol: tcp
         mode: host
+      # Custom: the Notion webhook's port (see the Caddyfile's :8090 site), on this machine only:
+      # org/notion-webhook.sh's tunnel is what reaches it from the internet.
+      - "127.0.0.1:8090:8090"
     volumes:
       - proxy_config:/config
       - proxy_data:/data
@@ -296,6 +299,9 @@ services:
       MAX_WORKSPACES: ${MAX_WORKSPACES:-1}
       # Plane's own key, to read the SMTP password it stores encrypted (org/mail.py).
       SECRET_KEY: ${SECRET_KEY}
+      # Key of the Notion integration the Notion import and webhook read with (org/notion.py,
+      # org/notionhook.py). Empty = no import, and webhook events wait and then fail.
+      NOTION_TOKEN: ${NOTION_TOKEN:-}
     deploy:
       replicas: 1
       restart_policy:

@@ -64,7 +64,7 @@ class WorkspaceCreation(WorkspaceCase):
             result, forward = self.web_app(limit)
             self.assert_refused(result, forward, "WORKSPACE_CREATION_IN_GOD_MODE_ONLY")
             self.assertIn("created by the instance admin in God mode (/god-mode/workspace/create)", result.message)
-            self.assertIn("ask one of its admins for an invitation", result.message)
+            self.assertIn("ask the instance admin for an invitation", result.message)
         self.assert_refused(*self.web_app(self.here + 1, cookie=None), "WORKSPACE_CREATION_IN_GOD_MODE_ONLY")   # before any cookie is looked at
 
     def test_at_the_limit_god_mode_creates_none_either(self):
@@ -75,7 +75,7 @@ class WorkspaceCreation(WorkspaceCase):
         result, _ = self.god_mode(self.here)
         self.assertEqual(result.extra["limit"], self.here)
         self.assertIn(f"limited to {self.here} workspaces" if self.here > 1 else "limited to one workspace", result.message)
-        self.assertIn("ask one of its admins for an invitation", result.message)
+        self.assertIn("ask the instance admin for an invitation", result.message)
         over, _ = self.god_mode(1)
         self.assertIn("limited to one workspace", over.message)
         self.assertIn("it already exists" if self.here == 1 else f"it already has {self.here}", over.message)

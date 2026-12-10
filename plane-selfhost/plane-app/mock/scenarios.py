@@ -2,7 +2,7 @@
 """End-to-end scenarios: sign in as the mock people and drive each flow the way the pages do,
 through the proxy, checking what comes back. Run it after the seed, from plane-selfhost/:
 
-    python3 -I plane-app/mock/scenarios.py [--only chart,tasks,tickets,clock] [--quick] [--keep]
+    python3 -I plane-app/mock/scenarios.py [--only chart,tasks,tickets] [--quick] [--keep]
 
   --only   run only the named groups (default: all)
   --quick  skip the slow steps (walking a claim to the end of its chain)
@@ -10,9 +10,8 @@ through the proxy, checking what comes back. Run it after the seed, from plane-s
 
 Groups: chart (who may edit, the role-map rules, and the same rules on two other companies imported
 from structure-example-corporate.json and structure-example-bands.json), tasks (intake, chain,
-assignment, moves and leavers, Plane's own screens, another system), tickets (routing to a queue,
-the inbox, duplicates, saved filters, search, bulk reassign, escalation, recurring, archive) and
-clock (one open shift, who is in, the flag, a manager's fix, hours).
+assignment, moves and leavers, Plane's own screens, another system) and tickets (routing to a queue,
+the inbox, duplicates, saved filters, search, bulk reassign, escalation, recurring, archive).
 
 What a run leaves behind even without --keep:
   - two more workspaces, /scenario-corporate and /scenario-bands, created on the first run the way
@@ -166,7 +165,7 @@ def tasks_scenarios(args):
     def expected_owner(type_name):
         lead = lead_of[types[type_name]["default_department_id"] and next(n for n, i in dept.items() if i == types[type_name]["default_department_id"])]
         who = next((p for p in meta["people"] if p["user_id"] == lead), None)
-        return None if not who or who["on_leave"] else who["user_id"]
+        return who["user_id"] if who else None
 
     try:
         # ---- intake ---------------------------------------------------------------------------
@@ -181,7 +180,7 @@ def tasks_scenarios(args):
         R.check("the claim record is created as a parent record", parent["is_parent"] and parent["name"] == f"Claim {ref}: Scenario Driver", parent["name"])
         R.check("its first task has the type the template starts with", first["type_name"] == "Register claim", first["type_name"])
         owner = expected_owner("Register claim")
-        R.check("the first task goes to the lead of the type's default team (or its queue when the lead is on leave)",
+        R.check("the first task goes to the lead of the type's default team (or its queue when the lead has no login)",
                 first["owner_user_id"] == owner and first["status"] == ("todo" if owner else "backlog"), (first["owner_name"], first["status"]))
         R.check("the team is the type's default team", first["department_name"] == "Claim handling", first["department_name"])
         want = working_days_after(today, types["Register claim"]["turnaround_days"]).isoformat()
@@ -212,7 +211,7 @@ def tasks_scenarios(args):
             owner = expected_owner("First survey")
             R.check("it has the next type, in that type's default team", (nxt["type_name"], nxt["department_name"]) == ("First survey", "Surveying"),
                     (nxt["type_name"], nxt["department_name"]))
-            R.check("it goes to that team's lead (or its queue when the lead is on leave)",
+            R.check("it goes to that team's lead (or its queue when the lead has no login)",
                     nxt["owner_user_id"] == owner and nxt["status"] == ("todo" if owner else "backlog"), (nxt["owner_name"], nxt["status"]))
             want = working_days_after(today, types["First survey"]["turnaround_days"]).isoformat()
             R.check("its deadline is its own turnaround in working days", nxt["deadline"] == want, (nxt["deadline"], want))
@@ -245,13 +244,6 @@ def tasks_scenarios(args):
 
         # ---- assignment -------------------------------------------------------------------------
         R.group("Tasks 5. Assigning, the team queue and taking a task")
-        away = next((p for p in meta["people"] if p["on_leave"] and p["department_id"] == dept["Claim handling"]), None) \
-            or next((p for p in meta["people"] if p["on_leave"]), None)
-        if away:
-            status, data = call("maya", "POST", "/org/api/tasks", {"name": f"[scenario] {STAMP} for someone on leave", "owner_user_id": away["user_id"]})
-            R.check(f"assigning to {away['name']}, who is on approved leave today, is refused", status == 409 and (data or {}).get("on_leave"), (status, data))
-        else:
-            R.note("nobody is on approved leave today: the leave rule was not exercised")
         status, data = call("grace", "POST", "/org/api/tasks", {"name": f"[scenario] {STAMP} officer assigns", "owner_user_id": uid["Carol Singh"]})
         routed = status in (200, 201) and data.get("routed") and data["task"]
         if routed:
@@ -266,7 +258,7 @@ def tasks_scenarios(args):
         R.check("the team lead sees it in the team queue, with the team's members",
                 any(x["id"] == q["id"] for x in team["tasks"]) and team["can_run_queue"] and any(m["full_name"] == "Grace Kim" for m in team["members"]))
         member = next(m for m in team["members"] if m["full_name"] == "Grace Kim")
-        R.check("each member comes with open tasks, clock state and leave", all(k in member for k in ("open_tasks", "clock", "on_leave")), sorted(member))
+        R.check("each member comes with their open tasks", "open_tasks" in member, sorted(member))
         t = ok("grace", "POST", f"/org/api/tasks/{q['id']}/take")["task"]
         R.check("a member of the team takes it: they own it and it is To do", (t["status"], t["owner_user_id"]) == ("todo", uid["Grace Kim"]), t["status"])
         status, data = call("carol", "POST", f"/org/api/tasks/{q['id']}/take")
@@ -440,7 +432,7 @@ def tickets_scenarios(args):
     try:
         # ---- routing ---------------------------------------------------------------------------
         R.group("Tickets 1. A ticket for another department drops on that department's queue")
-        surveyor = next(p for p in meta["people"] if p["department_id"] == dept["Surveying"] and not p["on_leave"])
+        surveyor = next(p for p in meta["people"] if p["department_id"] == dept["Surveying"])
         made_t = new("grace", "please survey the blue hatchback", owner_user_id=surveyor["user_id"])
         t, routed = made_t["task"], made_t["routed"]
         R.check("the person may not assign directly, so the ticket has no owner and waits in Surveying's queue",
@@ -527,11 +519,6 @@ def tickets_scenarios(args):
         R.check("a dry run lists what would move and changes nothing",
                 dry["moved"] == 0 and {b1["id"], b2["id"]} <= {x["id"] for x in dry["tasks"]} and task("carol", b1["id"])["task"]["owner_user_id"] == uid["Grace Kim"],
                 dry["moved"])
-        away = next((p for p in meta["people"] if p["on_leave"]), None)
-        if away:
-            status, data = call("carol", "POST", "/org/api/tasks/bulk-reassign",
-                                {"from_user_id": uid["Grace Kim"], "to_user_id": away["user_id"], "task_ids": mine})
-            R.check("the tickets cannot all go to someone on approved leave", status in (403, 409), (status, data))
         status, data = call("grace", "POST", "/org/api/tasks/bulk-reassign", {"from_user_id": uid["Carol Singh"], "to_user_id": None, "dry_run": True})
         R.check("someone who does not run a queue moves nothing", status == 200 and data["tasks"] == [], (status, data))
         moved = ok("carol", "POST", "/org/api/tasks/bulk-reassign",
@@ -790,109 +777,7 @@ def chart_scenarios(args):
                 and {r["name"] for r in exported["roles"]} >= set(want), [l["name"] for l in exported["levels"]])
 
 
-# --------------------------------------------------------------------------- clock in / out
-
-
-def clock_scenarios(args):
-    made = []
-    me = ok("grace", "GET", "/org/api/clock/me")
-    if not me["ready"]:
-        raise RuntimeError("there is no Attendance project in the mock workspace: run the seed first")
-    if me["open"]:
-        raise RuntimeError("Grace Kim is clocked in already; clock her out (or run seed.py --shifts-only) and try again")
-    project_id = me["project"]["id"]
-    grace_id = ok("maya", "GET", "/org/api/tasks/meta")["me"] and next(
-        p["user_id"] for p in ok("maya", "GET", "/org/api/tasks/meta")["people"] if p["name"] == "Grace Kim")
-    try:
-        R.group("Clock 1. Clock in and out, one open shift at a time")
-        state = ok("grace", "POST", "/org/api/clock/in")
-        made.append(state["open"]["id"])
-        R.check("clocking in opens a shift", state["state"] == "in" and state["open"] and state["open"]["key"].startswith("ATT-"), state["state"])
-        status, data = call("grace", "POST", "/org/api/clock/in")
-        R.check("a second clock in is refused while a shift is open", status == 409 and (data or {}).get("already_in"), (status, data))
-        team = ok("carol", "GET", "/org/api/clock/team")
-        row = next(r for r in team["people"] if r["name"] == "Grace Kim")
-        R.check("her manager sees her as in, with the time", row["state"] == "in" and row["since"], row["state"])
-        R.check("the manager's list tells in, out, on approved leave and not yet in apart",
-                set(team["counts"]) == {"in", "out", "on_leave", "not_in"} and sum(team["counts"].values()) == len(team["people"]), team["counts"])
-        away = [r["name"] for r in team["people"] if r["state"] == "on_leave"]
-        R.note("on approved leave today in her team: " + (", ".join(away) or "nobody"))
-        only_me = ok("grace", "GET", "/org/api/clock/team")["people"]
-        R.check("someone who manages nobody sees only their own row", [r["name"] for r in only_me] == ["Grace Kim"], [r["name"] for r in only_me])
-        status, data = call("grace", "GET", f"/org/api/clock/shifts?person={next(r['user_id'] for r in team['people'] if r['name'] == 'Carol Singh')}")
-        R.check("and cannot read someone else's shifts", status == 403, (status, data))
-        state = ok("grace", "POST", "/org/api/clock/out")
-        R.check("clocking out closes the shift", state["state"] == "out" and state["open"] is None and state["shifts"][0]["out_at"], state["state"])
-        status, data = call("grace", "POST", "/org/api/clock/out")
-        R.check("clocking out twice is refused", status == 409 and (data or {}).get("not_in"), (status, data))
-
-        R.group("Clock 2. A shift left open is flagged and stays open")
-        state = ok("grace", "POST", "/org/api/clock/in")
-        shift_id = state["open"]["id"]
-        made.append(shift_id)
-        hours = state["flag_hours"] + 1
-        psql(f"UPDATE issues SET created_at = now() - interval '{hours} hours' WHERE id = '{shift_id}';")
-        state = ok("grace", "GET", "/org/api/clock/me")
-        R.check(f"after {hours} hours the shift is flagged to the person and is still open",
-                state["state"] == "in" and state["open"]["flagged"], (state["state"], state["open"]))
-        team = ok("carol", "GET", "/org/api/clock/team")
-        R.check("it is flagged to her manager too", any(r["name"] == "Grace Kim" and r["can_fix"] for r in team["flagged"]), team["flagged"])
-        status, data = call("grace", "POST", "/org/api/clock/in")
-        R.check("she cannot start another shift until it is ended", status == 409, (status, data))
-
-        R.group("Clock 3. The manager enters the real end time")
-        opened = state["open"]["in_at"]
-        from datetime import datetime
-        real_end = (datetime.fromisoformat(opened.replace("Z", "+00:00")) + timedelta(hours=8)).isoformat()
-        status, data = call("grace", "POST", f"/org/api/clock/shifts/{shift_id}/fix", {"end": real_end, "reason": "Forgot"})
-        R.check("the person cannot fix their own shift", status == 403, (status, data))
-        status, data = call("carol", "POST", f"/org/api/clock/shifts/{shift_id}/fix", {"end": real_end})
-        R.check("a fix needs a reason", status == 400, (status, data))
-        future = (datetime.fromisoformat(opened.replace("Z", "+00:00")) + timedelta(hours=hours + 5)).isoformat()
-        status, data = call("carol", "POST", f"/org/api/clock/shifts/{shift_id}/fix", {"end": future, "reason": "x"})
-        R.check("the end time cannot be in the future", status == 400, (status, data))
-        fixed = ok("carol", "POST", f"/org/api/clock/shifts/{shift_id}/fix", {"end": real_end, "reason": "Left at the usual time, forgot to clock out"})["shift"]
-        R.check("the shift is closed at the time the manager entered", (not fixed["open"]) and abs(fixed["hours"] - 8) < 0.01, fixed)
-        R.check("the old value, the reason and who fixed it are kept",
-                fixed["fixed"] and fixed["fix"]["old_end"] is None and fixed["fix"]["fixed_by_name"].startswith("Carol") and "forgot" in fixed["fix"]["reason"], fixed["fix"])
-        state = ok("grace", "GET", "/org/api/clock/me")
-        R.check("the person is clocked out again and sees the fix in her shifts",
-                state["open"] is None and any(s["id"] == shift_id and s["fixed"] for s in state["shifts"]), state["state"])
-        entries = ok("maya", "GET", "/org/api/audit?area=shifts&limit=5")["entries"]
-        R.check("the fix is in the audit log", any(str(e["entity_id"]) == shift_id for e in entries), [e["summary"] for e in entries][:1])
-        time.sleep(20)                       # one scheduler tick: Plane stamped "now" as completed_at, the fix must survive
-        again = next(s for s in ok("carol", "GET", f"/org/api/clock/shifts?person={grace_id}")["shifts"] if s["id"] == shift_id)
-        R.check("the fixed end time is still there after Plane's own bookkeeping", abs(again["hours"] - 8) < 0.01, again["hours"])
-        psql(f"UPDATE issues SET created_at = created_at - interval '{state['fix_days'] + 2} days', "
-             f"completed_at = completed_at - interval '{state['fix_days'] + 2} days' WHERE id = '{shift_id}';"
-             f"UPDATE custom_shift_fix SET new_end = new_end - interval '{state['fix_days'] + 2} days' WHERE issue_id = '{shift_id}';")
-        status, data = call("carol", "POST", f"/org/api/clock/shifts/{shift_id}/fix", {"end": real_end, "reason": "Too late"})
-        R.check(f"after {state['fix_days']} days a shift can no longer be fixed", status == 409 and (data or {}).get("too_old"), (status, data))
-
-        R.group("Clock 4. Hours and long gaps")
-        hrs = ok("carol", "GET", "/org/api/clock/hours")
-        mine = next(p for p in hrs["people"] if p["name"] == "Grace Kim")
-        R.check("hours come per person per day, per week, and per week for the team",
-                isinstance(mine["days"], dict) and set(mine["weeks"]) == set(hrs["team_weeks"]) and len(hrs["weeks"]) >= 4, sorted(hrs))
-        R.check("the fixed shift counts with its real length", any(abs(h - 8) < 0.01 for h in mine["days"].values()), mine["days"])
-        R.check("the team's weekly total is the sum of its people",
-                all(abs(sum(p["weeks"][w] for p in hrs["people"]) - hrs["team_weeks"][w]) < 0.05 for w in hrs["team_weeks"]), hrs["team_weeks"])
-        gaps = ok("maya", "GET", "/org/api/clock/gaps")
-        R.check("people with no shift for over the long-gap setting are listed for whoever manages them",
-                gaps["checked"] > 0 and all(p["days"] > gaps["long_gap_days"] for p in gaps["people"]), gaps["people"][:2])
-        R.note("long gaps: " + (", ".join(f"{p['name']} ({p['days']} days)" for p in gaps["people"]) or "none"))
-    finally:
-        still = ok("grace", "GET", "/org/api/clock/me")
-        if still["open"] and still["open"]["id"] in made:
-            call("grace", "POST", "/org/api/clock/out")
-        if args.keep:
-            R.note(f"--keep: {len(made)} shift(s) left in the Attendance project")
-        else:
-            gone = sum(call("maya", "DELETE", f"/api/workspaces/{SLUG}/projects/{project_id}/issues/{i}/")[0] in (200, 204) for i in made)
-            R.note(f"deleted {gone} of {len(made)} shift(s) the scenarios created")
-
-
-GROUPS = {"chart": chart_scenarios, "tasks": tasks_scenarios, "tickets": tickets_scenarios, "clock": clock_scenarios}
+GROUPS = {"chart": chart_scenarios, "tasks": tasks_scenarios, "tickets": tickets_scenarios}
 
 
 def main():

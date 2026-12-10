@@ -4,7 +4,8 @@ The rules live in rolemap.py (pure Python); this module loads the rows, checks w
 applies a change inside one transaction and writes the audit row.
 
   GET    /org/api/me                         who am I: person, role, manager, permissions
-  GET    /org/api/chart                      people with their manager (the shape the older pages read)
+  GET    /org/api/can-create                 may I create work items / projects in Plane, and if not, why
+  GET    /org/api/chart                      people with their manager (the legacy shape; /docs reads its can_edit)
   GET    /org/api/structure                  levels, departments, roles, people, permission matrix
   GET    /org/api/structure/export           the structure as one JSON document
   POST   /org/api/structure/import           create or update a structure from that document
@@ -12,10 +13,13 @@ applies a change inside one transaction and writes the audit row.
   POST   /org/api/departments  PATCH|DELETE /org/api/departments/{id}  POST .../{id}/merge  POST .../{id}/split
   POST   /org/api/roles  PATCH|DELETE /org/api/roles/{id}
   POST   /org/api/people  GET|PATCH /org/api/people/{id}  POST /org/api/people/{id}/cancel-pending
-  GET    /org/api/team?department=<id>       one department's members with today's availability
+  GET    /org/api/team?department=<id>       one department's members with their open-task count
   GET    /org/api/audit                      the audit trail (chart editors and workspace admins)
 
 Every call takes ?workspace=<slug>. Add ?dry_run=1 to POST/PATCH /people for the review step.
+
+A login that is removed from the workspace, or leaves it (members.py), takes the person it is
+linked to out of the chart that day: login_left_workspace() below.
 
 Invite first: a person is added to the chart (or given a new email) only with the address of a
 member of the workspace or of an invitation that is still open (sent, not accepted, within its
@@ -31,12 +35,12 @@ import settings
 import avail
 from core import (ApiError, as_bool, as_date, as_text, as_uuid, member_rows, person_name, route)
 from invitations import EXPIRES_AT, VALID_DAYS
-from rolemap import (ASSIGN_SCOPES, PERMISSIONS, SCOPES, VISIBILITY_SCOPES, RuleError, Structure, parse_ladder)
+from rolemap import (ASSIGN_SCOPES, PERMISSION_LABELS, PERMISSIONS, SCOPES, VISIBILITY_SCOPES, RuleError, Structure, parse_ladder)
 
-LEVEL_COLS = ("id, name, rank, can_create_tickets, can_assign, can_reassign, can_edit_chart, can_fix_shifts, "
+LEVEL_COLS = ("id, name, rank, can_create_tickets, can_create_projects, can_assign, can_reassign, can_edit_chart, "
               "assign_scope, assign_departments, visibility_scope")
-ROLE_COLS = ("id, name, department_id, level_id, reports_to_role_id, acting_person_id, can_create_tickets, can_assign, "
-             "can_reassign, can_edit_chart, can_fix_shifts, assign_scope, assign_departments, visibility_scope")
+ROLE_COLS = ("id, name, department_id, level_id, reports_to_role_id, acting_person_id, can_create_tickets, can_create_projects, can_assign, "
+             "can_reassign, can_edit_chart, assign_scope, assign_departments, visibility_scope")
 PERSON_COLS = "id, user_id, full_name, email, role_id, reports_to_role_id, start_date, end_date, updated_at, link_by_email"
 
 # Other modules (tasks) register callbacks here; each is called as fn(ctx, structure_before, person_row, ...).
@@ -122,6 +126,44 @@ def can_edit_chart(ctx, S):
     return ctx.is_admin or S.permissions(person_of_user(S, ctx.user_id))["can_edit_chart"]
 
 
+# What a person may create in Plane: the permission that decides it, and the words for it in a refusal.
+CREATE_KINDS = {"work_items": ("can_create_tickets", "create work items"), "projects": ("can_create_projects", "create projects")}
+
+
+def refusal(conn, ws_id, today, user_id, is_admin, key, what, S=None):
+    """Why the org chart keeps this login from doing `what` ("create projects"): the permission `key` is No for
+    its role, or for the role's level. None when it may: a workspace admin, a login that is not in the chart
+    today, and a role whose value is Yes or automatic. Used in front of Plane's create requests
+    (templates.py for work items, planelog.py for projects) and by GET /can-create."""
+    if is_admin or not user_id:
+        return None
+    S = S or load_structure(conn, ws_id, today)
+    me = person_of_user(S, user_id)
+    if not me:
+        return None
+    perms, sources = S.role_permissions(me["role_id"], with_sources=True)
+    if perms[key]:
+        return None
+    role = S.roles[me["role_id"]]
+    level = S.levels.get(role["level_id"]) or {}
+    term = settings.terms(conn, ws_id)["level"].lower()
+    where = f"for its {term}, {level['name']}" if sources.get(key) == "level" else "for the role"
+    named = f"{role['name']} ({level['name']})" if level.get("name") else role["name"]
+    return (f"Your role, {named}, may not {what}. On the org chart, \"{PERMISSION_LABELS[key]}\" is set to No {where} "
+            "(Structure → Permissions); HR or a workspace admin can change it.")
+
+
+@route("GET", "/can-create")
+def get_can_create(ctx):
+    """What the caller may create in Plane, and if not, why. static/apps.js hides Plane's create buttons accordingly."""
+    S = structure_of(ctx)
+    out = {}
+    for kind, (key, what) in CREATE_KINDS.items():
+        reason = refusal(ctx.conn, ctx.ws_id, ctx.today, ctx.user_id, ctx.is_admin, key, what, S)
+        out[kind] = {"can_create": reason is None, "reason": reason}
+    return out
+
+
 def require_editor(ctx, S):
     if not can_edit_chart(ctx, S):
         raise ApiError(403, "Only HR (a role that may edit the chart) and workspace admins can change the org chart")
@@ -182,8 +224,9 @@ def get_me(ctx):
 
 @route("GET", "/chart")
 def get_chart(ctx):
-    """People with a Plane login and the manager they report to today. This is the shape the
-    leave, approvals and OKR pages have always read; role, title and manager are now derived."""
+    """People with a Plane login and the manager they report to today, in the shape the leave,
+    approvals and OKR pages read until they were removed (2026-12-10); kept for the docs page
+    (its can_edit picks the admin view), API clients and the tests. Role, title and manager are derived."""
     S = structure_of(ctx)
     members = member_rows(ctx.conn, ctx.ws_id)
     by_user = {m["user_id"]: m for m in members}
@@ -201,7 +244,7 @@ def get_chart(ctx):
         people.append({
             "user_id": p["user_id"], "manager_user_id": linked_manager(p["id"]), "role": S.legacy_class(p["id"]),
             "title": v["role_name"], "updated_at": p["updated_at"], "display_name": m["display_name"],
-            "first_name": m["first_name"], "last_name": m["last_name"], "person_id": p["id"],
+            "first_name": m["first_name"], "last_name": m["last_name"], "person_id": p["id"], "full_name": p["full_name"],
             "role_id": p["role_id"], "level": v["level_name"], "department_id": v["department_id"],
             "department": v["department_name"], "department_path": S.department_path(v["department_id"]),
         })
@@ -226,7 +269,7 @@ def get_structure(ctx):
               if p["id"] in S.active or (editor and (S.is_upcoming(p) or p["end_date"] is not None))]
     out = {
         "workspace": ctx.ws, "me": ctx.user_id, "me_person_id": me["id"] if me else None, "can_edit": editor,
-        "is_admin": ctx.is_admin, "today": ctx.today,
+        "is_admin": ctx.is_admin, "instance_admin": ctx.is_instance_admin, "today": ctx.today,
         "terms": settings.terms(ctx.conn, ctx.ws_id),
         "levels": [{**l, "role_count": sum(1 for r in S.roles.values() if r["level_id"] == l["id"])} for l in S.levels.values()],
         "departments": [{**d, "parent_id": S.department_parent_id(d["id"]), "path": S.department_path(d["id"]),
@@ -276,7 +319,7 @@ def get_person(ctx):
 
 @route("GET", "/team")
 def get_team(ctx):
-    """One department with its members, each with today's clock status, leave and open-task count."""
+    """One department with its members, each with their open-task count."""
     S = structure_of(ctx)
     me = person_of_user(S, ctx.user_id)
     dept_id = as_uuid(ctx.query.get("department"), "department") or (S.roles[me["role_id"]]["department_id"] if me else None)
@@ -305,8 +348,8 @@ def get_audit(ctx):
     S = structure_of(ctx)
     require_editor(ctx, S)
     area = ctx.query.get("area") or None
-    if area and area not in ("chart", "tickets", "shifts", "settings"):
-        raise ApiError(400, "area must be chart, tickets, shifts or settings")
+    if area and area not in ("chart", "tickets", "settings"):
+        raise ApiError(400, "area must be chart, tickets or settings")
     try:
         limit = int(ctx.query.get("limit") or 100)
     except ValueError:
@@ -800,7 +843,7 @@ def require_invited(ctx, S, email, person_id=None, members=None):
                  ORDER BY i.created_at DESC LIMIT 1""", (ctx.ws_id, low)).fetchone()
         if late:
             day = late["expires_at"].astimezone(timezone.utc)
-            raise ApiError(400, f"The invitation to {email} expired on {day.day} {day:%B %Y}: a workspace admin must "
+            raise ApiError(400, f"The invitation to {email} expired on {day.day} {day:%B %Y}: the instance admin must "
                                 f"send it again (invitations are valid for {VALID_DAYS} days) before they can be added")
         raise ApiError(400, f"Invite {email} to the workspace first: only someone whose invitation is pending "
                             "or accepted can be added to the chart")
@@ -942,6 +985,41 @@ def update_person(ctx):
         audit.record(ctx, "chart", "person_changed", "person", p["id"], f"{p['full_name']}: " + "; ".join(notes),
                      before={k: p.get(k) for k in changed}, after=changed)
     return {"person": row, "preview": preview, "notes": notes}
+
+
+def login_left_workspace(ctx, S, user_id, how):
+    """The login `user_id` is no longer a member of the workspace: a workspace admin removed it on
+    Plane's Members settings page (how="removed"), or it left (how="left"). Called by members.py
+    once Plane has done it. The person the login is linked to leaves the org chart today, as if HR
+    had entered an end date of today: a "leave" history row, an acting role they held is vacated,
+    a planned role change is cancelled, the on_person_left hooks run (tasks.py: their open tasks
+    go back to the team queue) and one audit row in the area "chart". The employee record, its
+    history and the login stay, so HR can bring them back by clearing the end date. A person who
+    has not started yet ends on their start date (an end date cannot be before it). A person who
+    has already left, or a login that is linked to nobody, changes nothing.
+
+    S is the structure read before Plane was called, while the login was still a member, so a
+    login that joined with a person's email is linked to them (link_logins) in time.
+    Returns the person's row after the change, or None."""
+    p = next((p for p in S.people.values() if p["user_id"] == user_id), None)
+    if not p or (p["end_date"] is not None and p["end_date"] <= ctx.today):
+        return None
+    end = max(ctx.today, p["start_date"])
+    ctx.conn.execute("UPDATE custom_person SET end_date = %s, updated_at = now() WHERE id = %s", (end, p["id"]))
+    add_history(ctx, p["id"], "leave", p["role_id"], p["reports_to_role_id"], S, end)
+    cancelled = ctx.conn.execute(
+        "UPDATE custom_person_history SET cancelled_at = now() WHERE person_id = %s AND kind = 'move' AND applied_at IS NULL AND cancelled_at IS NULL",
+        (p["id"],)).rowcount
+    ctx.conn.execute("UPDATE custom_role SET acting_person_id = NULL WHERE acting_person_id = %s", (p["id"],))
+    row = ctx.conn.execute(f"SELECT {PERSON_COLS} FROM custom_person WHERE id = %s", (p["id"],)).fetchone()
+    for hook in on_person_left:
+        hook(ctx, S, p, row)
+    why = "their login was removed from the workspace" if how == "removed" else "their login left the workspace"
+    notes = [f"end date set to {end.isoformat()}"] + (["planned role change cancelled"] if cancelled else [])
+    audit.record(ctx, "chart", "person_left_workspace", "person", p["id"],
+                 f"{p['full_name']} left the org chart: {why}; " + "; ".join(notes),
+                 before={"end_date": p["end_date"]}, after={"end_date": end})
+    return row
 
 
 @route("POST", "/people/{id}/cancel-pending", write=True)

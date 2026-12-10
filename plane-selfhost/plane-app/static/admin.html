@@ -133,7 +133,6 @@
     const PRIORITY = { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low', none: 'None' };
     const RECURRENCE = { none: 'None', weekly: 'Weekly', monthly: 'Monthly' };
     const FIELD_KEY = /^[a-z][a-z0-9_]{0,39}$/;          // as in taskrules.py
-    const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;            // as in settings.py
     const MANAGERS = 'workspace admins and HR (a role that may edit the org chart)';
     // "Run the rules now": the parts of the answer of POST /rules/run, in the order rules.py runs them. [name, sentence for a count]
     const RULES = {
@@ -141,24 +140,21 @@
       escalate: ['Escalation', (n) => (n ? `Escalated ${plural(n, 'ticket')}` : 'Nothing to escalate')],
       archive: ['Archiving', (n) => (n ? `Archived ${plural(n, 'closed ticket')}` : 'Nothing to archive')],
       recurring: ['Recurring tasks', (n) => (n ? `Created ${plural(n, 'recurring task')}` : 'No recurring task was due')],
-      shifts: ['Shift flags', (n) => (n ? `Sent ${plural(n, 'notice')} about shifts left open too long` : 'No new shift to flag')],
-      reminders: ['Clock reminders', (n) => (n ? `Sent ${plural(n, 'clock reminder')}` : 'No clock reminders to send')],
       manager_changes: ['Manager-change notices', (n) => (n ? `Sent ${plural(n, 'manager-change notice')}` : 'No manager changes to tell anyone about')],
     };
     // Audit log: the filters kept in the address, the areas until org-api names them, where a row came from, and names for the keys of before / after.
     const AUDIT_FILTERS = ['area', 'q', 'from', 'to'];
     const AUDIT_PAGE = 50;
-    const AREAS = [{ key: 'chart', label: 'Org chart' }, { key: 'tickets', label: 'Tickets' }, { key: 'shifts', label: 'Shifts' }, { key: 'settings', label: 'Settings' },
+    const AREAS = [{ key: 'chart', label: 'Org chart' }, { key: 'tickets', label: 'Tickets' }, { key: 'settings', label: 'Settings' },
       { key: 'workspace', label: 'Workspace settings' }, { key: 'project', label: 'Project settings' }];
     const SOURCE = { 'org-api': 'Company apps (audit trail)', 'plane-settings': "Plane's settings pages (audit trail)", plane: 'Plane (activity log)' };
     // Settings: the groups of the Settings tab, in this order. [heading, sentence, keys]; a key in none of them goes under "Other".
     const SETTING_GROUPS = [
       ['Org chart', 'What the org chart pages call a step of the ladder.', ['level_term']],
       ['Tasks', 'How many open tasks one person carries, and what the scheduled rules do with late and closed tickets.', ['open_task_limit', 'escalation_days', 'archive_days']],
-      ['Clock in / out', 'When an open shift is flagged, how long a manager may fix it, the reminders, and what counts as a long gap.', ['shift_flag_hours', 'shift_fix_days', 'long_gap_days', 'usual_clock_in', 'late_clock_out']],
     ];
     const CHANGE_LABELS = { default_department_id: 'Default team', next_type_id: 'Next type', turnaround_days: 'Turnaround (working days)', first_type_ids: 'First task type(s)',
-      reports_to_role_id: 'Reports to role', lead_role_id: 'Lead role', acting_person_id: 'Acting holder', user_id: 'Login', out_at: 'Clock out', in_at: 'Clock in', to: 'To',
+      reports_to_role_id: 'Reports to role', lead_role_id: 'Lead role', acting_person_id: 'Acting holder', user_id: 'Login', to: 'To',
       organization_size: 'Company size', slug: 'URL', timezone: 'Time zone', network: 'Access', identifier: 'Project ID', guest_view_all_features: 'Guests see all work items',
       cycle_view: 'Cycles', module_view: 'Modules', issue_views_view: 'Views', page_view: 'Pages', intake_view: 'Intake', is_time_tracking_enabled: 'Time tracking',
       is_issue_type_enabled: 'Work item types', archive_in: 'Auto-archive after months', close_in: 'Auto-close after months', default_state_id: 'State of auto-closed work items' };
@@ -390,7 +386,7 @@
             }, 'Could not check: '), null, 'recheck')),
           ]),
         section('Scheduled rules',
-          el('p', 'secondary', 'Every five minutes org-api runs these by itself: due-tomorrow and overdue notices, escalation of overdue tickets, archiving of closed tickets, recurring tasks, flags for shifts left open too long, clock-in and clock-out reminders, and notices to people whose manager changed. "Run the rules now" runs them at once instead of waiting.'),
+          el('p', 'secondary', 'Every five minutes org-api runs these by itself: due-tomorrow and overdue notices, escalation of overdue tickets, archiving of closed tickets, recurring tasks, and notices to people whose manager changed. "Run the rules now" runs them at once instead of waiting.'),
           el('div', 'toolbar', rulesBtn, blocked ? el('span', 'muted', blocked) : null),
           el('div', { role: 'status' }, state.rules ? [
             el('p', null, `Ran the rules at ${App.fmtTime(state.rules.at)}:`),
@@ -701,10 +697,6 @@
         if (Number(text) < s.min || Number(text) > s.max) throw new Error(`${s.label}: must be between ${s.min} and ${s.max}.`);
         return Number(text);
       }
-      if (s.kind === 'time') {
-        if (!TIME.test(String(raw).slice(0, 5))) throw new Error(`${s.label}: a time like 09:30 is needed.`);
-        return String(raw).slice(0, 5);
-      }
       if (s.kind === 'choice') {
         if (!(s.options || []).includes(raw)) throw new Error(`${s.label}: must be one of ${(s.options || []).join(', ')}.`);
         return raw;
@@ -717,7 +709,6 @@
       const common = { id, disabled, 'aria-describedby': id + '-help' };
       if (s.kind === 'choice') return App.options(el('select', common), (s.options || []).map((o) => ({ value: o, label: o })));
       if (s.kind === 'int') return el('input', { ...common, type: 'number', min: s.min, max: s.max, step: 1, inputMode: 'numeric' });
-      if (s.kind === 'time') return el('input', { ...common, type: 'time' });
       return el('input', { ...common, type: 'text', maxLength: s.max });
     }
     function renderSettings(panel) {
@@ -772,7 +763,7 @@
         count.textContent = n ? `${plural(n, 'change')} not saved yet` : '';
       }
       update();
-      // in groups (Org chart, Tasks, Clock in / out), each in the order org-api lists them; anything new goes under Other
+      // in groups (Org chart, Tasks), each in the order org-api lists them; anything new goes under Other
       const grouped = new Set(SETTING_GROUPS.flatMap(([, , keys]) => keys));
       const groups = [...SETTING_GROUPS.map(([title, text, keys]) => [title, text, rows.filter((r) => keys.includes(r.s.key))]),
         ['Other', null, rows.filter((r) => !grouped.has(r.s.key))]].filter(([, , list]) => list.length);
@@ -912,7 +903,7 @@
       reset.disabled = !AUDIT_FILTERS.some((k) => a[k]);
       const filter = (label, control) => el('span', 'filter', el('label', { for: control.id }, label), control);
       put(panel, section('Audit log',
-        el('p', 'muted', 'Who changed what, newest first: the changes org-api recorded (org chart, settings, task types, intake templates, shift fixes, escalations) together with Plane\'s own activity log of the Tasks and Attendance projects.'),
+        el('p', 'muted', 'Who changed what, newest first: the changes org-api recorded (org chart, settings, task types, intake templates, escalations) together with Plane\'s own activity log of the Tasks project.'),
         el('div', 'toolbar filters', filter('Area', area), filter('Search', q), filter('From', from), filter('To', to), reset),
         el('div', { id: 'audit-box' })));
       loadAudit();
